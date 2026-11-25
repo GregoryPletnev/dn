@@ -50,9 +50,14 @@ type
     procedure OnDone(SessionId: AnsiString; Saved: Integer);
     procedure OnError(SessionId, Err: AnsiString);
     procedure OnPeer(const Info: TDeviceInfo; const Addr: AnsiString);
+    procedure OnSaved(const SessionId, Peer, LocalPath: AnsiString;
+                      Size: Int64);
   end;
 
 { --- helper process: entry point --- }
+
+{ where received files land: the configured dir, else ~/Downloads }
+function LsRecvDir(const Override: AnsiString): AnsiString;
 
 { run the helper until the process is killed; never returns normally }
 procedure LsHelperMain(Port: Integer; Alias, RecvDir: AnsiString);
@@ -61,7 +66,7 @@ procedure LsHelperMain(Port: Integer; Alias, RecvDir: AnsiString);
 
 { start the helper; the command comes from DN_LS_CMD or the default }
 function LsStart(const ExePath: AnsiString; Port: Integer;
-                 out Err: AnsiString): Boolean;
+                 const RecvDir: AnsiString; out Err: AnsiString): Boolean;
 procedure LsStop;
 function LsRunning: Boolean;
 
@@ -88,6 +93,10 @@ procedure LsSetDeviceName(const Name: AnsiString);
   process and the helper (both compute it) }
 function LsSelfFingerprint: AnsiString;
 
+{ the port the helper actually bound (may differ from the requested port
+  when lower ports were busy) }
+function LsSelfPort: Integer;
+
 { this device as peers see it; Port 0 means "not receiving" (the default
   port is announced then, a peer's /register to it simply fails) }
 function LsSelfInfo(Port: Integer): TDeviceInfo;
@@ -102,7 +111,8 @@ function LsSend(const Base: AnsiString; SrcPaths: TStrings;
 implementation
 
 uses
-  SysUtils, Unix, BaseUnix, fphttpserver, httpdefs, fpjson, dnlsdisc, dnlsident;
+  SysUtils, Unix, BaseUnix, fphttpserver, httpdefs, fpjson, dnlsdisc,
+  dnlsident, dnlsinbox;
 
 const
   LsTickDefault = 200;
@@ -135,6 +145,11 @@ begin
                             GetEnvironmentVariable('USER') + ':' +
                             GetEnvironmentVariable('HOME'));
 end;
+function LsSelfPort: Integer;
+begin
+  Result := MainPort;
+end;
+
 function LsSelfInfo(Port: Integer): TDeviceInfo;
 begin
   Result.Alias := DeviceName;
@@ -165,6 +180,14 @@ function c_waitpid(pid: LongInt; var status: LongInt; options: LongInt): LongInt
 function LsTickMs: Integer;
 begin
   Result := StrToIntDef(GetEnvironmentVariable('DN_LS_TICK_MS'), LsTickDefault);
+end;
+
+function LsRecvDir(const Override: AnsiString): AnsiString;
+begin
+  if Override <> '' then
+    Result := Override
+  else
+    Result := ExcludeTrailingPathDelimiter(GetUserDir) + '/Downloads';
 end;
 
 function LsRunning: Boolean;
@@ -283,6 +306,23 @@ begin
   HelperEmit(ev);
 end;
 
+procedure TLsHelperCallbacks.OnSaved(const SessionId, Peer, LocalPath: AnsiString;
+                                     Size: Int64);
+var
+  ev: TLsEvent;
+begin
+  ev.Kind := leSaved;
+  ev.SessionId := SessionId;
+  ev.PeerName := Peer;
+  ev.PeerAddr := '';
+  ev.Err := '';
+  ev.BytesDone := Size;
+  ev.BytesTotal := 0;
+  ev.Path := LocalPath;
+  SetLength(ev.Files, 0);
+  HelperEmit(ev);
+end;
+
 procedure LsHelperMain(Port: Integer; Alias, RecvDir: AnsiString);
 var
   parent: TPid;
@@ -294,6 +334,7 @@ begin
   HelperPort := Port;
   LsSetServerAlias(Alias);
   LsSetServerFingerprint(LsSelfFingerprint);
+  ForceDirectories(RecvDir);
   LsSetReceiveDir(RecvDir);
   hcb := TLsHelperCallbacks.Create;
   cb := TLsServerCallbacks.Create;
@@ -302,6 +343,7 @@ begin
   cb.OnDone := @hcb.OnDone;
   cb.OnError := @hcb.OnError;
   cb.OnPeer := @hcb.OnPeer;
+  cb.OnSaved := @hcb.OnSaved;
   if not LsServerStart(Port, cb, err) then
   begin
     ev.Kind := leError;
@@ -315,12 +357,14 @@ begin
     HelperEmit(ev);
     Exit;
   end;
-  { signal readiness }
+  HelperPort := Port;
+  { signal readiness; Err carries the bound port (may differ from the
+    requested one when ports below were busy) }
   ev.Kind := leOk;
   ev.SessionId := '';
   ev.PeerName := '';
   ev.PeerAddr := '';
-  ev.Err := '';
+  ev.Err := IntToStr(Port);
   ev.BytesDone := 0;
   ev.BytesTotal := 0;
   SetLength(ev.Files, 0);
@@ -337,7 +381,7 @@ end;
 { --- main process --- }
 
 function LsStart(const ExePath: AnsiString; Port: Integer;
-                 out Err: AnsiString): Boolean;
+                 const RecvDir: AnsiString; out Err: AnsiString): Boolean;
 var
   cmd: AnsiString;
   pfd: TFilDes;
@@ -356,7 +400,7 @@ begin
     { exec: the helper replaces the shell, so its parent is dn itself
       (the helper exits when that parent goes away) }
     cmd := 'exec "' + ExePath + '" --localsend-server ' + IntToStr(Port) +
-           ' "' + LsDeviceName + '"';  if fpPipe(pfd) <> 0 then
+           ' "' + LsDeviceName + '" "' + RecvDir + '"';  if fpPipe(pfd) <> 0 then
   begin
     Err := 'cannot create pipe';
     Exit;
@@ -465,6 +509,13 @@ begin
       LsDiscAdd(peer, Ev.PeerAddr);
     Exit;
   end;
+  if Ev.Kind = leSaved then
+  begin
+    { a file reached the receive directory: into the inbox journal }
+    if Ev.Path <> '' then
+      InboxAdd(Ev.Path, Ev.PeerName, Ev.BytesDone, Now);
+    Exit;
+  end;
   idx := FindSession(Ev.SessionId);
   if idx < 0 then
   begin
@@ -541,7 +592,9 @@ begin
       if ParseEventLine(line, ev) then
       begin
         if ev.Kind <> leOk then
-          ApplyEvent(ev);
+          ApplyEvent(ev)
+        else if ev.Err <> '' then
+          MainPort := StrToIntDef(ev.Err, MainPort);
         Inc(cnt);
       end;
   until False;

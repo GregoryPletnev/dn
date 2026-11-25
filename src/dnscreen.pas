@@ -48,6 +48,8 @@ const
   cpDlgBtnSel  = 49; // focused dialog button
   cpEditor     = 50; // editor text
   cpCmdPrompt  = 51; // command line prompt (the path)
+  cpInbox      = 39; // unread-inbox badge: bright yellow on red, any palette
+                     // (39: clear of the savers' 30..38 and 52..59)
 
   { Mouse button masks for NCURSES_MOUSE_VERSION = 2 (5 bits per button,
     mask = m shl ((btn-1)*5)). The FPC binding's BUTTON* constants use the
@@ -407,6 +409,14 @@ begin
     init_pair(cpSynKw1,     COLOR_WHITE,  SynBG);
     init_pair(cpSynKw2,     COLOR_YELLOW, SynBG);
   end;
+  { the inbox badge must catch the eye in every palette: not a palette
+    color but bright yellow on red (inverse on the monochrome ones) }
+  if mono then
+    init_pair(cpInbox, COLOR_BLACK, COLOR_WHITE)
+  else if COLORS >= 16 then
+    init_pair(cpInbox, COLOR_YELLOW + 8, COLOR_RED)
+  else
+    init_pair(cpInbox, COLOR_YELLOW, COLOR_RED);
 end;
 
 procedure MouseReportsOn;

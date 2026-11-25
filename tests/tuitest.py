@@ -104,6 +104,7 @@ KEYS = {
     'F10': '\x1b[21~',
     'ESC': '\x1b',
     'CTRL_T': '\x14',
+    'CTRL_K': '\x0b',
     'CTRL_E': '\x05',
     'CTRL_F': '\x06',
     'CTRL_L': '\x0c',

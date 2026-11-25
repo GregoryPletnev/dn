@@ -41,8 +41,11 @@ type
     PlayerViz: Integer;         // visualizer: 0 off, 1 bars, 2 scope
     PlayerEqPreset: AnsiString;  // last equalizer preset name
     PlayerEqBands: array[0..9] of Integer;  // last equalizer gains, dB
-    LocalSendPort: Integer;     // LocalSend receive port, 0 = receive off
+    LocalSendPort: Integer;     // LocalSend receive port; default 53317,
+                                // 0 disables receive. If the port is busy,
+                                // dn probes the next 32 ports automatically.
     LocalSendName: AnsiString;  // device name peers see
+    LocalSendRecvDir: AnsiString; // where received files land, '' = ~/Downloads
     PathHintShown: Boolean;     // the "not in PATH" hint was shown once
     Font: AnsiString;           // dnfonts catalog id, '' = terminal's own
     FontSize: Integer;          // points, for outline fonts
@@ -78,8 +81,9 @@ var
     PlayerViz: 0;
     PlayerEqPreset: 'Flat';
     PlayerEqBands: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    LocalSendPort: 0;
+    LocalSendPort: 53317;
     LocalSendName: 'DN';
+    LocalSendRecvDir: '';
     PathHintShown: False;
     Font: '';
     FontSize: 14
@@ -165,6 +169,7 @@ begin
     if (p >= 0) and (p <= 65535) then Opt.LocalSendPort := p;
     if L.Values['localsend_name'] <> '' then
       Opt.LocalSendName := L.Values['localsend_name'];
+    Opt.LocalSendRecvDir := L.Values['localsend_recv_dir'];
     Opt.PathHintShown := AsBool(L.Values['path_hint_shown'], Opt.PathHintShown);
     Opt.Font := L.Values['font'];
     p := StrToIntDef(L.Values['font_size'], Opt.FontSize);
@@ -209,8 +214,13 @@ begin
     for i := 0 to 9 do
       L.Add('player_eq_band' + IntToStr(i) + '=' +
             IntToStr(Opt.PlayerEqBands[i]));
-    L.Add('localsend_port=' + IntToStr(Opt.LocalSendPort));
+    { omit when 0 so a stale config cannot turn receive off after a
+      rebuild that changes the default back on }
+    if Opt.LocalSendPort > 0 then
+      L.Add('localsend_port=' + IntToStr(Opt.LocalSendPort));
     L.Add('localsend_name=' + Opt.LocalSendName);
+    if Opt.LocalSendRecvDir <> '' then
+      L.Add('localsend_recv_dir=' + Opt.LocalSendRecvDir);
     L.Add('path_hint_shown=' + BoolStr(Opt.PathHintShown));
     L.Add('font=' + Opt.Font);
     L.Add('font_size=' + IntToStr(Opt.FontSize));

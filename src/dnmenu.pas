@@ -50,6 +50,7 @@ const
   cmFindFile     = 39;
   cmFindResults  = 40;
   cmInfo         = 41;
+  cmLsInbox      = 42;
 
 procedure DrawBar(sel: Integer);
 { Modal menu loop; startSel = menu index to open (0-based), returns cm*. }
@@ -130,6 +131,7 @@ begin
   AddItem('Player', 'F3 on a folder', cmPlayer);
   AddItem('Console', '', cmConsole);
   AddItem('LocalSend', '', cmLocalSend);
+  AddItem('Inbox', 'Ctrl+K', cmLsInbox);
   AddItem('Browser', 'Ctrl-B', cmBrowser);
   AddItem('Tetris', 'Ctrl-T', cmTetris);
   AddMenu('Options');

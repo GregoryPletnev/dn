@@ -7,7 +7,7 @@ program unittests;
 uses
   BaseUnix, SysUtils, Classes, dnscreen, dnpanel, dnfileops, dnuu, dnvfs, dnsftp,
   dnsession, dnusermenu, dnhighlite, dnplaylist, dnaudio, dnlsproto,
-  dnhtml, dncss, dnhttp, dnlayout, dnpath, dnsha256, dnlsident, process, dncrypto, dnvault, dndb, dnfind, dnmagic, dntermid, dnfonts, dndossav, dnbundlessav, dnchiksav, dnascopesav, dndactylsav;
+  dnhtml, dncss, dnhttp, dnlayout, dnpath, dnsha256, dnlsident, process, dncrypto, dnvault, dndb, dnfind, dnmagic, dntermid, dnfonts, dndossav, dnbundlessav, dnchiksav, dnascopesav, dndactylsav, dnlsinbox;
 
 var
   Failures: Integer = 0;
@@ -821,10 +821,67 @@ begin
   {$endif}
 end;
 
+procedure TestLsInbox;
+var
+  items: TLsInboxItems;
+begin
+  CheckEq(InboxFile, GetEnvironmentVariable('DN_CONFIG_DIR') + '/localsend-inbox',
+          'inbox file lives in the config dir');
+  InboxClear;
+  InboxAdd('/tmp/a.bin', 'Phone', 100, Now);
+  InboxAdd('/tmp/b.bin', 'MBP', 200, Now);
+  items := InboxItems;
+  Check(Length(items) = 2, 'two rows in the journal');
+  CheckEq(items[0].Path, '/tmp/b.bin', 'inbox newest first');
+  CheckEq(items[0].Peer, 'MBP', 'inbox row keeps the peer');
+  CheckEq(IntToStr(items[0].Size), '200', 'inbox row keeps the size');
+  CheckEq(IntToStr(InboxUnread), '2', 'inbox counts unread rows');
+  InboxMarkRead;
+  CheckEq(IntToStr(InboxUnread), '0', 'marking read clears the count');
+  { persistence: the journal reloads from disk }
+  InboxLoad;
+  items := InboxItems;
+  Check(Length(items) = 2, 'inbox survives a reload');
+  CheckEq(items[1].Path, '/tmp/a.bin', 'reload keeps the older row');
+  InboxDrop('/tmp/a.bin');
+  items := InboxItems;
+  Check(Length(items) = 1, 'dropping a row shrinks the journal');
+  CheckEq(items[0].Path, '/tmp/b.bin', 'the kept row is the right one');
+  InboxClear;
+end;
+
+procedure TestLsEventCodec;
+var
+  ev, ev2: TLsEvent;
+  line: AnsiString;
+  ok: Boolean;
+begin
+  ev.Kind := leSaved;
+  ev.SessionId := 'sid';
+  ev.PeerName := 'MBP1';
+  ev.BytesDone := 70000;
+  ev.BytesTotal := 0;
+  ev.Path := '/Users/x/Downloads/big.bin';
+  ev.Err := '';
+  ev.PeerAddr := '';
+  ev.PeerInfo := '';
+  SetLength(ev.Files, 0);
+  line := BuildEventLine(ev);
+  Check(Pos('"saved"', line) > 0, 'saved event names its kind');
+  ok := ParseEventLine(line, ev2);
+  Check(ok, 'saved event parses back');
+  Check(ev2.Kind = leSaved, 'saved event keeps its kind');
+  CheckEq(ev2.Path, '/Users/x/Downloads/big.bin', 'saved event keeps the path');
+  CheckEq(ev2.PeerName, 'MBP1', 'saved event keeps the peer');
+  Check(ev2.BytesDone = 70000, 'saved event keeps the byte count');
+  { a stale helper that never sends the field still parses }
+  ok := ParseEventLine('{"kind":"ok","err":"53317"}', ev2);
+  Check(ok and (ev2.Kind = leOk) and (ev2.Path = ''), 'old events still parse');
+end;
+
 var
   VaultAnswers: array of AnsiString;
   VaultAsked: Integer;
-
 function FakeVaultAsk(NewVault: Boolean; const Hint: AnsiString;
                       out Master: AnsiString): Boolean;
 begin
@@ -3195,6 +3252,8 @@ begin
   TestWidth;
   TestFind;
   TestLsIdentity;
+  TestLsInbox;
+  TestLsEventCodec;
   TestHtmlTokenizer;
   TestHtmlTree;
   TestHtmlEntities;

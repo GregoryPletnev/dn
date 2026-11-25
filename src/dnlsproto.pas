@@ -54,7 +54,8 @@ type
   end;
 
   { one event line on the helper <-> main pipe (newline-delimited JSON) }
-  TLsEventKind = (leIncoming, leProgress, leDone, leError, lePeer, leOk);
+  TLsEventKind = (leIncoming, leProgress, leDone, leError, lePeer, leOk,
+    leSaved);
   TLsEvent = record
     Kind: TLsEventKind;
     SessionId: AnsiString;
@@ -65,6 +66,7 @@ type
     BytesTotal: Int64;
     Err: AnsiString;
     PeerInfo: AnsiString;    // lePeer: the peer's device info JSON
+    Path: AnsiString;        // leSaved: full local path of the saved file
   end;
 
   { a device seen on the network (multicast announce or /register) }
@@ -534,6 +536,7 @@ begin
     leError: Result := 'error';
     lePeer: Result := 'peer';
     leOk: Result := 'ok';
+    leSaved: Result := 'saved';
   else
     Result := 'error';
   end;
@@ -546,6 +549,7 @@ begin
   else if Name = 'done' then Result := leDone
   else if Name = 'peer' then Result := lePeer
   else if Name = 'ok' then Result := leOk
+  else if Name = 'saved' then Result := leSaved
   else Result := leError;
 end;
 
@@ -564,9 +568,12 @@ begin
     begin
       o.Add('bytesDone', Ev.BytesDone);
       o.Add('bytesTotal', Ev.BytesTotal);
-    end;
+    end
+    else if Ev.BytesDone > 0 then
+      o.Add('bytesDone', Ev.BytesDone);
     if Ev.Err <> '' then o.Add('err', Ev.Err);
     if Ev.PeerInfo <> '' then o.Add('peerInfo', Ev.PeerInfo);
+    if Ev.Path <> '' then o.Add('path', Ev.Path);
     if Length(Ev.Files) > 0 then
     begin
       files := TJSONObject.Create;
@@ -596,6 +603,7 @@ begin
   Ev.Kind := leError;
   Ev.SessionId := ''; Ev.PeerName := ''; Ev.PeerAddr := '';
   Ev.Err := ''; Ev.BytesDone := 0; Ev.BytesTotal := 0; Ev.PeerInfo := '';
+  Ev.Path := '';
   SetLength(Ev.Files, 0);
   if Trim(Line) = '' then Exit;
   try
@@ -612,6 +620,7 @@ begin
     Ev.PeerAddr := GetStr(o, 'peerAddr');
     Ev.Err := GetStr(o, 'err');
     Ev.PeerInfo := GetStr(o, 'peerInfo');
+    Ev.Path := GetStr(o, 'path');
     if o.Find('bytesDone') <> nil then Ev.BytesDone := o.Get('bytesDone', Int64(0));
     if o.Find('bytesTotal') <> nil then Ev.BytesTotal := o.Get('bytesTotal', Int64(0));
     ParseFiles(o, Ev.Files);

@@ -367,12 +367,17 @@ DN exchanges files with [LocalSend](https://localsend.org) devices
   announced, as LocalSend itself checks it.
 - **Diagnostics:** `dn --localsend-scan [seconds]` announces, prints every
   discovery packet and HTTP answer, and lists the devices found.
-- **Receive:** set `localsend_port=53317` (and optionally
-  `localsend_name=...`) in `~/.config/dnfpc/options` and restart DN. DN
-  then shows up in other devices' "Nearby devices"; incoming files are
-  accepted and saved under their own names in the home directory. When
-  the LocalSend app runs on the same machine it owns port 53317: pick
-  another port for DN.
+- **Receive:** on by default. DN binds port 53317 and listens for peers.
+  If the port is busy, DN probes the next 32 ports and announces the first
+  free one, so a LocalSend app on the same machine does not block it. To
+  change the name peers see, set `localsend_name=...` in
+  `~/.config/dnfpc/options`. To turn receive off, set `localsend_port=0`.
+  Incoming files are saved under their own names in `~/Downloads`
+  (`localsend_recv_dir=...` picks another directory).
+- **Inbox:** a red ` ! N ` badge left of the clock counts files received
+  since the inbox was last opened. Click it or press Ctrl+K (Tools →
+  Inbox) to list the received files in the other panel; F3, F4, F5, F6
+  and F8 work on them as on any files.
 
 ## Status
 

@@ -35,6 +35,9 @@ type
     OnError: procedure(SessionId, Err: AnsiString) of object;
     { a peer answered our announce over HTTP (POST /register) }
     OnPeer: procedure(const Info: TDeviceInfo; const Addr: AnsiString) of object;
+    { one file written to disk: the sender alias, the full path, the size }
+    OnSaved: procedure(const SessionId, Peer, LocalPath: AnsiString;
+                       Size: Int64) of object;
   end;
 
   { the request handler lives on a class so it can be an "of object" method,
@@ -71,8 +74,10 @@ function LsCurlAvailable: Boolean;
 
 { --- server --- }
 
-{ start the server; returns False when the port is busy }
-function LsServerStart(Port: Integer; Callbacks: TLsServerCallbacks;
+{ start the server; if Port is busy, try Port+1, Port+2, ... until a bind
+  succeeds (up to Port + MaxPortProbe - 1). On success, Port holds the
+  bound port. Returns False when every candidate failed. }
+function LsServerStart(var Port: Integer; Callbacks: TLsServerCallbacks;
                        out Err: AnsiString): Boolean;
 procedure LsServerStop;
 function LsServerRunning: Boolean;
@@ -91,11 +96,78 @@ procedure LsSetServerFingerprint(const Fingerprint: AnsiString);
 implementation
 
 uses
-  SysUtils, fphttpclient, ssockets, process, dnsha256, dnlsident;
+  SysUtils, fphttpclient, ssockets, process, dnsha256, dnlsident, BaseUnix, Sockets;
+
+const
+  { on a busy port, try up to this many consecutive ports starting at the
+    requested one (Port, Port+1, ...). Matches the LocalSend fallback habit
+    so a config-free launch works next to any other receiver. }
+  MaxPortProbe = 32;
+
+{ True when a plain bind on 0.0.0.0:Port succeeds. FPC's own server always
+  sets SO_REUSEADDR, which on macOS lets two listeners coexist on the same
+  port; the raw probe (no options) matches what a real client sees. }
+function PortFree(Port: Word): Boolean;
+var
+  fd: cint;
+  sa: TInetSockAddr;
+  yes: cint;
+begin
+  Result := False;
+  fd := fpSocket(AF_INET, SOCK_STREAM, 0);
+  if fd < 0 then Exit;
+  try
+    yes := 0;
+    fpSetSockOpt(fd, SOL_SOCKET, SO_REUSEADDR, @yes, SizeOf(yes));
+    FillChar(sa, SizeOf(sa), 0);
+    sa.sin_family := AF_INET;
+    sa.sin_port := ShortHostToNet(Port);
+    sa.sin_addr.s_addr := LongWord(StrToNetAddr('0.0.0.0'));
+    if fpBind(fd, @sa, SizeOf(sa)) <> 0 then Exit;
+    if fpListen(fd, 1) <> 0 then Exit;
+    Result := True;
+  finally
+    fpClose(fd);
+  end;
+end;
+
+type
+  { FPC's TFPHTTPConnection reads the body only when Content-Length is set.
+    reqwest (Zost and the official LocalSend clients) sends uploads with
+    Transfer-Encoding: chunked, so ARequest.Content stays empty and the
+    saved file ends up 0 bytes. We force the base reader to run by setting
+    ContentLength in UnknownHeader, then override ReadRequestContent to
+    decode chunks instead. }
+  TLsChunkedConnection = class(TFPHTTPConnection)
+  public
+    { move the bytes FPC has already pulled into the private FBuffer out of
+      it and return them; called from OnRequest when we need to read a
+      chunked body that arrived before the handler ran }
+    function DrainFBuffer: AnsiString;
+  end;
+
+  { the server installs TLsChunkedConnection for every accepted socket }
+  TLsHttpServer = class(TFPCustomHttpServer)
+  protected
+    function CreateConnection(Data: TSocketStream): TFPHTTPConnection; override;
+    { HandleRequest runs in the connection's own thread: publish the
+      connection so the OnRequest handler, which gets only the request and
+      the response, can reach the socket and decode a chunked body. }
+    procedure HandleRequest(var ARequest: TFPHTTPConnectionRequest;
+                            var AResponse: TFPHTTPConnectionResponse); override;
+  public
+    property Active;
+    property Port;
+    property Threaded;
+    property OnRequest;
+  end;
 
 var
-  Srv: TFPHTTPServer = nil;
+  Srv: TLsHttpServer = nil;
   SrvPort: Integer = 0;
+  { the connection being served on this thread: the handler reaches the
+    socket through it to decode a chunked body }
+  ThisConn: TLsChunkedConnection = nil;
   RecvDir: AnsiString = '';
   SrvAlias: AnsiString = 'DN';
   SrvFingerprint: AnsiString = '';
@@ -105,7 +177,14 @@ var
     written by prepare-upload and read by upload. The server is threaded,
     so every access holds UploadLock. }
   Uploads: TStringList = nil;
+  { "<sessionId>" = "<peer alias>", written by prepare-upload, read on save }
+  SessionPeers: TStringList = nil;
   UploadLock: TRTLCriticalSection;
+  Trace: Boolean = False;   // DN_LS_TRACE: log every incoming request
+  FBufferOffset: Integer = 0; // resolved at startup, see ResolveFBufferOffset
+
+function ReadChunkedFrom(conn: TLsChunkedConnection;
+                         pending: AnsiString): AnsiString; forward;
 
 procedure UploadRemember(const SessionId, FileId, Token, Name: AnsiString);
 begin
@@ -120,8 +199,7 @@ end;
 
 { False when prepare-upload never announced this file }
 function UploadLookup(const SessionId, FileId: AnsiString;
-                      out Token, Name: AnsiString): Boolean;
-var
+                      out Token, Name: AnsiString): Boolean;var
   v: AnsiString;
   p: Integer;
 begin
@@ -139,6 +217,29 @@ begin
   p := Pos('|', v);
   Token := Copy(v, 1, p - 1);
   Name := Copy(v, p + 1, Length(v));
+end;
+
+procedure RememberPeer(const SessionId, Peer: AnsiString);
+begin
+  if Peer = '' then Exit;
+  EnterCriticalSection(UploadLock);
+  try
+    if SessionPeers = nil then SessionPeers := TStringList.Create;
+    SessionPeers.Values[SessionId] := Peer;
+  finally
+    LeaveCriticalSection(UploadLock);
+  end;
+end;
+
+function PeerOf(const SessionId: AnsiString): AnsiString;
+begin
+  EnterCriticalSection(UploadLock);
+  try
+    if SessionPeers = nil then Result := ''
+    else Result := SessionPeers.Values[SessionId];
+  finally
+    LeaveCriticalSection(UploadLock);
+  end;
 end;
 
 { Dir/Name, or "name (2).ext" and so on when that file exists already }
@@ -226,6 +327,8 @@ begin
       Exit;
     end;
   end;
+  if (SrvCb <> nil) and Assigned(SrvCb.OnSaved) then
+    SrvCb.OnSaved(sessionId, PeerOf(sessionId), dst, total);
   if (SrvCb <> nil) and Assigned(SrvCb.OnProgress) then
     SrvCb.OnProgress(sessionId, total, total);
   if (SrvCb <> nil) and Assigned(SrvCb.OnDone) then
@@ -244,13 +347,28 @@ var
   info, peer: TDeviceInfo;
   dec: TUploadDecision;
   i, p: Integer;
+  conn: TLsChunkedConnection;
+  te: AnsiString;
 begin
+  { Zost and the official LocalSend clients send uploads with
+    Transfer-Encoding: chunked. FPC's connection only fills ARequest.Content
+    for Content-Length bodies, so decode the chunks here before dispatch. }
+  te := UpperCase(ARequest.GetFieldByName('Transfer-Encoding'));
+  if Pos('CHUNKED', te) > 0 then
+  begin
+    conn := ThisConn;
+    if conn <> nil then
+      ARequest.Content := ReadChunkedFrom(conn, conn.DrainFBuffer);
+  end;
   path := ARequest.URI;
   { the URI carries the query string: keep the path part only }
   p := Pos('?', path);
   if p > 0 then
     path := Copy(path, 1, p - 1);
   method := UpperCase(ARequest.Method);
+  if Trace then
+    WriteLn(StdErr, '[lshttp] ', ARequest.RemoteAddress, ' ', method, ' ',
+            ARequest.URI);
   AResponse.ContentType := 'application/json';
 
   info.Alias := SrvAlias;
@@ -299,6 +417,7 @@ begin
                          '/' + IntToStr(Random(MaxInt)) + '/' +
                          ARequest.RemoteAddress), 1, 24));
     dec := udAccept;
+    RememberPeer(req.SessionId, req.Info.Alias);
     if (SrvCb <> nil) and Assigned(SrvCb.OnDecision) then
       dec := SrvCb.OnDecision(req);
     resp.SessionId := req.SessionId;
@@ -831,28 +950,200 @@ type
     the server stops, so it gets a thread of its own }
   TLsServerThread = class(TThread)
   public
-    Server: TFPHTTPServer;
+    Server: TLsHttpServer;
     Err: AnsiString;
+    { True once the bind finished successfully }
+    Started: Boolean;
     procedure Execute; override;
   end;
 
 var
   SrvThread: TLsServerThread = nil;
 
+{ take the bytes the FPC connection has buffered but not yet handed to the
+  body reader, then drop them from FBuffer so the next socket read lines up.
+  FPC keeps FBuffer private; access it at the known field offset (VMT 8,
+  FOnError procedure-of-object 16, FServer 8, FSocket 8 → FBuffer at 40). }
+function TLsChunkedConnection.DrainFBuffer: AnsiString;
+var
+  p: PByte;
+begin
+  Result := '';
+  if FBufferOffset < 0 then Exit;
+  p := PByte(Self);
+  Inc(p, FBufferOffset);
+  Result := PAnsiString(p)^;
+  PAnsiString(p)^ := '';
+end;
+
+function HexSize(const s: AnsiString): Int64;
+var
+  i: Integer;
+  c: Char;
+  v: Int64;
+begin
+  v := 0;
+  for i := 1 to Length(s) do
+  begin
+    c := s[i];
+    case c of
+      '0'..'9': v := v * 16 + (Ord(c) - Ord('0'));
+      'a'..'f': v := v * 16 + (Ord(c) - Ord('a') + 10);
+      'A'..'F': v := v * 16 + (Ord(c) - Ord('A') + 10);
+    else
+      Break;
+    end;
+  end;
+  Result := v;
+end;
+
+{ read a Transfer-Encoding: chunked body. pending holds any bytes that the
+  header parser already pulled into FBuffer. }
+function ReadChunkedFrom(conn: TLsChunkedConnection;
+                         pending: AnsiString): AnsiString;
+var
+  sock: TSocketStream;
+  b: Byte;
+  total, line: AnsiString;
+  p: Integer;
+  size: Int64;
+  have, want, n: Int64;
+begin
+  sock := conn.Socket;
+  total := '';
+  while True do
+  begin
+    { read CRLF-terminated size line, byte by byte, mixing pending and socket }
+    line := '';
+    while True do
+    begin
+      if Length(pending) > 0 then
+      begin
+        b := Ord(pending[1]);
+        Delete(pending, 1, 1);
+      end
+      else if sock.Read(b, 1) <> 1 then
+      begin
+        Result := total;
+        Exit;
+      end;
+      if b = 10 then Break;
+      if b <> 13 then line := line + AnsiChar(b);
+    end;
+    line := Trim(line);
+    p := Pos(';', line);
+    if p > 0 then line := Copy(line, 1, p - 1);
+    size := HexSize(line);
+    if size = 0 then
+    begin
+      { trailer headers and blank line }
+      line := '';
+      while True do
+      begin
+        if Length(pending) > 0 then
+        begin
+          b := Ord(pending[1]);
+          Delete(pending, 1, 1);
+        end
+        else if sock.Read(b, 1) <> 1 then Break;
+        if b = 10 then Break;
+      end;
+      Break;
+    end;
+    { read size body bytes + trailing CRLF }
+    have := Length(pending);
+    if have >= size then
+    begin
+      total := total + Copy(pending, 1, Integer(size));
+      Delete(pending, 1, Integer(size));
+      if Length(pending) >= 2 then
+        Delete(pending, 1, 2)
+      else
+      begin
+        sock.Read(b, 1);
+        sock.Read(b, 1);
+      end;
+    end
+    else
+    begin
+      { pending has fewer bytes than size: take them, then read the rest }
+      total := total + pending;
+      want := size - have;
+      SetLength(pending, Integer(want));
+      have := 0;
+      while have < want do
+      begin
+        n := sock.Read(pending[have + 1], Integer(want - have));
+        if n <= 0 then Break;
+        Inc(have, n);
+      end;
+      if have < want then SetLength(pending, Integer(have));
+      total := total + pending;
+      sock.Read(b, 1);
+      sock.Read(b, 1);
+      pending := '';
+    end;
+  end;
+  Result := total;
+end;
+
+function TLsHttpServer.CreateConnection(Data: TSocketStream): TFPHTTPConnection;
+begin
+  Result := TLsChunkedConnection.Create(Self, Data);
+end;
+
+{ This runs in the connection's own thread. Publish the connection for the
+  OnRequest handler (the thread's chunked-body reader needs the socket),
+  then hand over to the base class, which calls FOnRequest. }
+procedure TLsHttpServer.HandleRequest(var ARequest: TFPHTTPConnectionRequest;
+                                      var AResponse: TFPHTTPConnectionResponse);
+begin
+  if ARequest.Connection is TLsChunkedConnection then
+    ThisConn := TLsChunkedConnection(ARequest.Connection)
+  else
+    ThisConn := nil;
+  try
+    inherited HandleRequest(ARequest, AResponse);
+  finally
+    ThisConn := nil;
+  end;
+end;
+
 procedure TLsServerThread.Execute;
 begin
+  { Active := True binds the listening socket: when it returns without an
+    exception, the port is ours. Done before Started is set so the caller
+    can distinguish 'bind still running' from 'bind finished, and how'. }
   try
     Server.Active := True;
+    Started := True;
   except
     on E: Exception do
       Err := E.Message;
   end;
 end;
 
-function LsServerStart(Port: Integer; Callbacks: TLsServerCallbacks;
+function LsServerStartOne(Port: Integer; Callbacks: TLsServerCallbacks;
+                          out Err: AnsiString): Boolean; forward;
+function LsServerStartAny(from: Integer; Callbacks: TLsServerCallbacks;
+                          out Err: AnsiString): Boolean; forward;
+
+function LsServerStart(var Port: Integer; Callbacks: TLsServerCallbacks;
                        out Err: AnsiString): Boolean;
+begin
+  { the requested port is honored exactly; 0 means "any free port" and
+    probes upward through MaxPortProbe candidates }
+  if Port <= 0 then
+    Result := LsServerStartAny(53317, Callbacks, Err)
+  else
+    Result := LsServerStartOne(Port, Callbacks, Err);
+  if Result then Port := SrvPort;
+end;
+
+function LsServerStartOne(Port: Integer; Callbacks: TLsServerCallbacks;
+                          out Err: AnsiString): Boolean;
 var
-  s: TFPHTTPServer;
+  s: TLsHttpServer;
   t: TLsServerThread;
   i: Integer;
 begin
@@ -863,37 +1154,68 @@ begin
     Err := 'already running';
     Exit;
   end;
-  s := TFPHTTPServer.Create(nil);
-  s.Port := Port;
+  if not PortFree(Port) then
+  begin
+    Err := 'port ' + IntToStr(Port) + ' is in use';
+    Exit;
+  end;
+  s := TLsHttpServer.Create(nil);
   s.Threaded := True;
   if Handler = nil then
     Handler := TLsHttpHandler.Create;
   s.OnRequest := @Handler.Handle;
   SrvCb := Callbacks;
   SrvPort := Port;
+  s.Port := Port;
   t := TLsServerThread.Create(True);
   t.Server := s;
   t.FreeOnTerminate := False;
+  t.Started := False;
   t.Start;
-  { a busy port fails at once: give the bind 300 ms to report }
-  for i := 1 to 30 do
+  { the bind is quick; wait for it to settle. FPC's server sets
+    SO_REUSEADDR, which on macOS lets two listeners coexist, so a bind we
+    tear down after a false 'stopped' would leave the port answering from
+    another process }
+  for i := 1 to 100 do
   begin
-    if t.Finished then Break;
+    if (t.Err <> '') or t.Started then Break;
     Sleep(10);
   end;
-  if t.Finished then
+  if t.Started then
   begin
-    Err := t.Err;
-    if Err = '' then Err := 'server stopped';
-    t.Free;
-    s.Free;
-    SrvCb := nil;
-    SrvPort := 0;
+    Srv := s;
+    SrvThread := t;
+    Result := True;
     Exit;
   end;
-  Srv := s;
-  SrvThread := t;
-  Result := True;
+  Err := t.Err;
+  if Err = '' then Err := 'server stopped';
+  t.WaitFor;
+  t.Free;
+  s.Free;
+  SrvCb := nil;
+  SrvPort := 0;
+end;
+
+function LsServerStartAny(from: Integer; Callbacks: TLsServerCallbacks;
+                          out Err: AnsiString): Boolean;
+var
+  p, bound: Integer;
+begin
+  Result := False;
+  Err := '';
+  bound := 0;
+  for p := from to from + MaxPortProbe - 1 do
+    if LsServerStartOne(p, Callbacks, Err) then
+    begin
+      bound := p;
+      Break;
+    end;
+  if bound = 0 then
+    Err := 'no free port in ' + IntToStr(from) + '..' +
+           IntToStr(from + MaxPortProbe - 1)
+  else
+    Result := True;
 end;
 
 procedure LsServerStop;
@@ -908,8 +1230,25 @@ begin
   SrvPort := 0;
 end;
 
+procedure ResolveFBufferOffset;
+var
+  probe: TLsChunkedConnection;
+begin
+  probe := TLsChunkedConnection.Create(nil, nil);
+  try
+    if PPtrUInt(PByte(probe) + 32)^ = PtrUInt(Pointer(probe.Socket)) then
+      FBufferOffset := 40
+    else
+      FBufferOffset := -1;
+  finally
+    probe.Free;
+  end;
+end;
+
 initialization
   InitCriticalSection(UploadLock);
+  Trace := GetEnvironmentVariable('DN_LS_TRACE') <> '';
+  ResolveFBufferOffset;
 finalization
   DoneCriticalSection(UploadLock);
   Uploads.Free;

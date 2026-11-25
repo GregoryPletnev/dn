@@ -10,7 +10,7 @@ uses
   dnscreen, dnpanel, dnmenu, dndialog, dnfileops, dntetris,
   dnwin, dnview, dnedit, dnconfig, dnoptions, dntermid, dnfonts, dnvfs, dnarcvfs, dnmount,
   dnsftp, dnsession, dnsessui, dnuu, dnusermenu, dnsaver, dnconsole, dngpm,
-  dnplaylist, dnplayer, dnlsproto, dnls, dnlsdisc, dnlsident, dnpath,
+  dnplaylist, dnplayer, dnlsproto, dnls, dnlsdisc, dnlsident, dnlsinbox, dnpath,
   dndb, dndbvfs, dngrid, dndbui, dnvault, dnfind,
   dndisks, dndisksui,
   dnhttp, dnhtml, dncss, dnlayout, dnjs, dnbrowser;
@@ -63,6 +63,9 @@ var
   PanelSplit: Integer = 0;
   { a URL given on the command line: opens the browser once the desktop runs }
   StartUrl: AnsiString = '';
+  { the inbox badge in the menu bar: its column and width (0 = hidden) }
+  InboxBadgeX: Integer = 0;
+  InboxBadgeW: Integer = 0;
 
 procedure DoBrowser; forward;
 procedure OpenBrowserWin(const AUrl: AnsiString); forward;
@@ -139,8 +142,24 @@ begin
 end;
 
 procedure DrawMenuBar;
+var
+  n: Integer;
+  badge: AnsiString;
 begin
   DrawBar(-1);
+  InboxBadgeW := 0;
+  n := InboxUnread;
+  if (n > 0) and (COLS >= 30) then
+  begin
+    if n > 999 then badge := ' ! 999+ '
+    else badge := ' ! ' + IntToStr(n) + ' ';
+    InboxBadgeX := COLS - 9 - Length(badge) - 1;
+    if InboxBadgeX > 0 then
+    begin
+      PutStr(0, InboxBadgeX, badge, cpInbox, True);
+      InboxBadgeW := Length(badge);
+    end;
+  end;
   PutStr(0, COLS - 9, FormatDateTime('hh:nn:ss', Now), cpClock);
 end;
 
@@ -1425,7 +1444,7 @@ begin
   { the certificate HTTPS peers ask for; without openssl discovery and
     plain HTTP still work }
   LsEnsureIdentity(identErr);
-  info := LsSelfInfo(Opt.LocalSendPort);
+  info := LsSelfInfo(LsSelfPort);
   if not LsRunning then
     info.Port := 0;            // discovery serves /register itself
   LsDiscStart(info, LsRunning, Err);
@@ -1434,7 +1453,7 @@ end;
 const
   LsManualItem = 'Enter address manually...';
   LsSearchItem = '  searching for devices...';
-  LsReannounceMs = 3000;
+  LsReannounceMs = 1000;
 
 var
   LsPickDevs: TLsDevices;        // the devices behind rows 1.. of the picker
@@ -1448,8 +1467,27 @@ function LsPickRefresh(Items: TStrings): Boolean;
 var
   i: Integer;
   before: AnsiString;
+  dbg: Integer;
+  dline: AnsiString;
 begin
   before := Items.Text;
+  if GetEnvironmentVariable('DN_PICK_DBG') <> '' then
+  begin
+    dbg := fpOpen(GetEnvironmentVariable('DN_PICK_DBG'),
+                  O_WRONLY or O_CREAT or O_APPEND, &777);
+    if dbg >= 0 then
+    begin
+      dline := 'poll running=' + IntToStr(Ord(LsDiscRunning)) +
+               ' devs=' + IntToStr(Length(LsDiscDevices)) +
+               ' selfport=' + IntToStr(LsSelfPort) +
+               ' discport=' + IntToStr(LsDiscSelfPort) +
+               ' helper=' + IntToStr(Ord(LsRunning)) +
+               ' announce=' + IntToStr(LsDiscSelfPort) +
+               ' note=' + LsPickNote + ' lasterr=' + LsDiscLastError + #10;
+      fpWrite(dbg, PChar(dline), Length(dline));
+      fpClose(dbg);
+    end;
+  end;
   if LsDiscRunning then
   begin
     LsDiscPoll;
@@ -1562,6 +1600,15 @@ begin
   finally
     paths.Free;
   end;
+end;
+
+{ LocalSend: show the received-files list in the passive panel and read the
+  badge. Mirrors DoFindResults, which puts find hits in the active panel. }
+procedure ShowLsInbox;
+begin
+  InboxMarkRead;
+  OtherPanel.SetVfs(TLsInboxVFS.Create, '');
+  if ActiveP = LeftP then SetActive(RightP) else SetActive(LeftP);
 end;
 
 procedure DoEdit;
@@ -2185,6 +2232,7 @@ begin
     cmInfo: DoInfo;
     cmPlayer: DoPlayer;
     cmLocalSend: DoLocalSend;
+    cmLsInbox: ShowLsInbox;
     cmBrowser: DoBrowser;
     cmConsole:
       if ActiveP.Vfs.IsLocal then
@@ -2366,6 +2414,13 @@ begin
   { menu bar (DN: <L> on menu bar) }
   if me.y = 0 then
   begin
+    { the inbox badge, drawn between the titles and the clock }
+    if press and (InboxBadgeW > 0) and (me.x >= InboxBadgeX) and
+       (me.x < InboxBadgeX + InboxBadgeW) then
+    begin
+      ShowLsInbox;
+      Exit;
+    end;
     if press or ((me.bstate and (mbtn3Clicked or mbtn3Pressed)) <> 0) then
     begin
       t := TitleAt(me.x);
@@ -2608,6 +2663,7 @@ begin
     27:        CmdLine := '';                  // Esc clears the command line
     3:         CompareDirs;                    // Ctrl+C: compare directories
     7:         CountDirSize;                   // Ctrl+G
+    11:        ShowLsInbox;                    // Ctrl+K: LocalSend inbox
     19:        DoSessions;                     // Ctrl+S: SSH sessions
     4:         DoDisks;                        // Ctrl+D: removable disks
     17:        DoDatabases;                    // Ctrl+Q: databases
@@ -2758,6 +2814,7 @@ var
   lsErr: AnsiString;
   lsPort: Integer;
   lsName: AnsiString;
+  lsRecv: AnsiString;
   ShowPathHint: Boolean;
   instExe, instLink, instErr: AnsiString;
   scanInfo: TDeviceInfo;
@@ -2787,7 +2844,10 @@ begin
     if ParamCount >= 3 then
       lsName := ParamStr(3);
     LsSetDeviceName(lsName);
-    LsHelperMain(lsPort, lsName, GetUserDir);
+    lsRecv := '';
+    if ParamCount >= 4 then
+      lsRecv := ParamStr(4);
+    LsHelperMain(lsPort, lsName, LsRecvDir(lsRecv));
     Halt(0);
   end;
   { dn --localsend-scan [seconds]: announce, print every discovery packet
@@ -2890,10 +2950,12 @@ begin
       lsErr := '';
       LsSetDeviceName(Opt.LocalSendName);
       { receiving on: show up in other devices' "Nearby devices" list
-        right away, and answer their announces from now on }
+        right away, and answer their announces from now on. Discovery runs
+        even when the helper fails: it then answers /register itself. }
       LsEnsureIdentity(lsErr);   // before the helper reads it
-      if LsStart(ParamStr(0), Opt.LocalSendPort, lsErr) then
-        LsDiscEnsure(lsErr);
+      LsStart(ParamStr(0), Opt.LocalSendPort,
+              LsRecvDir(Opt.LocalSendRecvDir), lsErr);
+      LsDiscEnsure(lsErr);
     end;
     idleSecs := 0;
     lastTick := GetTickCount64;

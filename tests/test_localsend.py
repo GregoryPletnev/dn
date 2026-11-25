@@ -55,9 +55,12 @@ def helper(tmp_path):
     if not r:
         proc.kill()
         raise AssertionError('the helper never reported ready')
-    line = proc.stdout.readline()
-    assert b'"ok"' in line, line
-    yield proc, port, home
+    ev = json.loads(proc.stdout.readline())
+    assert ev.get('kind') == 'ok', ev
+    # the ready event carries the port actually bound: it climbs when the
+    # requested one (or its neighbours) are busy
+    actual = int(ev.get('err') or port)
+    yield proc, actual, home
     proc.kill()
     proc.wait()
 
@@ -71,6 +74,62 @@ def read_event(proc, kind, timeout=5):
             if ev.get('kind') == kind:
                 return ev
     raise AssertionError('no %s event' % kind)
+
+
+def test_helper_falls_back_to_next_port_when_busy(tmp_path):
+    home = tmp_path / 'home'
+    home.mkdir()
+    # hold a 33-port window in the static space below the ephemeral range
+    # (a port a Python probe just closed can be re-issued to the helper by
+    # the OS: the probe method would race), keep the first port of the
+    # window free and hand the helper exactly that one.
+    window = None
+    for cand in range(30000, 31000):
+        socks = []
+        for p in range(cand, cand + 34):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                s.bind(('127.0.0.1', p))
+            except OSError:
+                break
+            socks.append(s)
+        if len(socks) == 34:
+            window = socks
+            base = cand
+            break
+        for s in socks:
+            s.close()
+    assert window is not None, 'no free port window found'
+    window[0].close()          # base free for the helper
+    holders = window[1:]       # base+1 .. base+33 busy
+    env = dict(os.environ, HOME=str(home))
+    proc = subprocess.Popen([DN, '--localsend-server', str(base), 'DNProbe'],
+                            stdout=subprocess.PIPE, env=env)
+    try:
+        ok = None
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            r, _, _ = select.select([proc.stdout], [], [], 0.2)
+            if r:
+                ev = json.loads(proc.stdout.readline())
+                if ev.get('kind') == 'ok':
+                    ok = ev
+                    break
+        assert ok is not None, 'helper did not become ready'
+        actual = int(ok.get('err', '0'))
+        assert actual > base, (base, actual)
+        status, _ = http_json('GET', 'http://127.0.0.1:%d%s/info' % (actual, API))
+        assert status == 200
+        conn = http.client.HTTPConnection('127.0.0.1', actual, timeout=5)
+        conn.request('GET', API + '/info')
+        body = conn.getresponse().read()
+        conn.close()
+        assert b'"port": %d' % actual in body, body
+    finally:
+        proc.kill()
+        proc.wait()
+        for s in holders:
+            s.close()
 
 
 def test_helper_saves_upload_under_its_name(helper):
@@ -99,7 +158,7 @@ def test_helper_saves_upload_under_its_name(helper):
         data=data, method='POST')
     with urllib.request.urlopen(req, timeout=5) as r:
         assert r.status == 200
-    assert (home / 'photo.jpg').read_bytes() == data
+    assert (home / 'Downloads' / 'photo.jpg').read_bytes() == data
 
 
 def test_helper_register_reports_peer(helper):
@@ -412,3 +471,176 @@ def test_receiving_dn_answers_announces(sandbox, peer):
             peer.answers
     finally:
         s.close()
+
+
+def test_receive_on_when_no_port_in_options(sandbox, peer):
+    # A config without localsend_port must default to receive on, so a
+    # stale "localsend_port=0" left by an older build cannot disable it.
+    cfg = sandbox / 'cfg'
+    cfg.mkdir()
+    (cfg / 'options').write_text('localsend_name=DNDefault\n')
+    s = make_session(sandbox, env={'DN_LS_DISC_PORT': str(peer.disc_port),
+                                   'HOME': str(sandbox / 'home')})
+    try:
+        s.wait_text('a.txt')
+        deadline = time.time() + 6
+        while time.time() < deadline and not peer.announces:
+            time.sleep(0.1)
+        assert any(a['alias'] == 'DNDefault' for a in peer.announces), \
+            peer.announces
+    finally:
+        s.close()
+
+
+# --- the receive journal, the inbox badge, and ~/Downloads ----------------
+
+def can_bind(port):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(('127.0.0.1', port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def hold_ports(base, count):
+    """Occupy base+1..base+count so a dn helper asked for `base` cannot fall
+    back to a neighbour port while other tests run. `base` itself stays
+    free: that is the port the helper must bind."""
+    socks = []
+    for p in range(base + 1, base + 1 + count):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(('127.0.0.1', p))
+        except OSError:
+            pass
+        else:
+            socks.append(s)
+    return socks
+
+
+def release_ports(socks):
+    for s in socks:
+        s.close()
+
+
+def upload_to(port, alias, name, data):
+    """One prepare-upload + upload, as LocalSend clients do. Returns the
+    sessionId. http.client is used (not urllib): urllib forces its own
+    Content-Length/Transfer-Encoding headers and would send the body raw."""
+    status, body = http_json('POST', 'http://127.0.0.1:%d%s/prepare-upload'
+                             % (port, API), {
+        'info': {'alias': alias, 'version': '2.1', 'deviceModel': 'phone',
+                 'deviceType': 'mobile', 'fingerprint': 'fp-' + alias,
+                 'port': 53317, 'protocol': 'http'},
+        'files': {'f1': {'id': 'f1', 'fileName': name,
+                         'size': len(data), 'fileType': 'file'}}})
+    assert status == 200
+    resp = json.loads(body)
+    sid = resp['sessionId']
+    tok = resp['files']['f1']
+    chunks = b''
+    step = 4096
+    for i in range(0, len(data), step):
+        p = data[i:i + step]
+        chunks += b'%x\r\n' % len(p) + p + b'\r\n'
+    chunks += b'0\r\n\r\n'
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+    conn.putrequest('POST',
+                    '%s/upload?sessionId=%s&fileId=f1&token=%s' % (API, sid, tok))
+    conn.putheader('Transfer-Encoding', 'chunked')
+    conn.endheaders()
+    conn.send(chunks)
+    assert conn.getresponse().status == 200
+    conn.close()
+    return sid
+
+
+def test_helper_lands_files_in_downloads(tmp_path):
+    home = tmp_path / 'home'
+    home.mkdir()
+    port = free_port()
+    env = dict(os.environ, HOME=str(home))
+    proc = subprocess.Popen([DN, '--localsend-server', str(port), 'DNRecv'],
+                            stdout=subprocess.PIPE, env=env)
+    try:
+        ev = read_event(proc, 'ok', timeout=5)
+        actual = int(ev['err'])
+        upload_to(actual, 'Phone', 'shot.png', b'\x89PNG\r\n\x1a\n' * 300)
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            if (home / 'Downloads' / 'shot.png').exists():
+                break
+            time.sleep(0.1)
+        assert (home / 'Downloads' / 'shot.png').read_bytes() == \
+            b'\x89PNG\r\n\x1a\n' * 300
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_inbox_journal_records_a_received_file(sandbox, disc_port):
+    cfg = sandbox / 'cfg'
+    cfg.mkdir()
+    home = sandbox / 'home'
+    port = free_port()
+    # hold the 32 candidate ports the helper probes, so it cannot slip to a
+    # neighbour when a parallel test releases one
+    holders = hold_ports(port, 32)
+    (cfg / 'options').write_text('localsend_port=%d\nlocalsend_name=Journal\n'
+                                 % port)
+    s = make_session(sandbox, env={'DN_CONFIG_DIR': str(cfg),
+                                   'DN_LS_DISC_PORT': str(disc_port),
+                                   'HOME': str(home)})
+    try:
+        s.wait_text('a.txt')
+        upload_to(port, 'Phone', 'note.txt', b'a note\n')
+        deadline = time.time() + 8
+        line = None
+        while time.time() < deadline:
+            s.pump(0.2)
+            f = cfg / 'localsend-inbox'
+            if f.exists():
+                line = f.read_text().strip()
+                if line:
+                    break
+        assert line, 'the main process wrote no inbox row'
+        cols = line.split('\t')
+        assert cols[3] == 'Phone', line
+        assert cols[4] == str(home / 'Downloads' / 'note.txt'), line
+    finally:
+        s.close()
+        release_ports(holders)
+
+
+def test_inbox_badge_and_list_open_on_click(sandbox, disc_port):
+    cfg = sandbox / 'cfg'
+    cfg.mkdir()
+    home = sandbox / 'home'
+    port = free_port()
+    holders = hold_ports(port, 32)
+    (cfg / 'options').write_text('localsend_port=%d\n' % port)
+    s = make_session(sandbox, env={'DN_CONFIG_DIR': str(cfg),
+                                   'DN_LS_DISC_PORT': str(disc_port),
+                                   'HOME': str(home)})
+    try:
+        s.wait_text('a.txt')
+        upload_to(port, 'Phone', 'note.txt', b'a note\n')
+        s.wait_text('! 1', timeout=10)
+        # the badge sits left of the clock; click it (pyte rows are 0-based)
+        line = [l for l in s.display() if '! 1' in l][0]
+        s.mouse(line.index('! 1'), 0)
+        s.wait_text('Inbox', timeout=8)
+        s.wait_text('note.txt', timeout=8)
+        # opening the inbox reads it: the badge is gone
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            s.pump(0.2)
+            if not any('! 1' in l for l in s.display()):
+                break
+        assert not any('! 1' in l for l in s.display())
+    finally:
+        s.close()
+        release_ports(holders)

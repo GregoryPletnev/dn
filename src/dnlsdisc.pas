@@ -114,6 +114,21 @@ begin
   Result := Sock >= 0;
 end;
 
+procedure DiscDbg(const S: AnsiString);
+var
+  ft: Integer;
+  line: AnsiString;
+begin
+  line := S + #10;
+  ft := fpOpen('/tmp/discall.log', O_WRONLY or O_CREAT or O_APPEND, &777);
+  if ft < 0 then Exit;
+  try
+    fpWrite(ft, PChar('[pid ' + IntToStr(GetProcessId) + '] ' + line), Length(line)+7);
+  finally
+    fpClose(ft);
+  end;
+end;
+
 function LsDiscDevices: TLsDevices;
 begin
   Result := Devices;
@@ -225,6 +240,7 @@ begin
     if c < 0 then Break;
     try
       req := ReadRequest(c);
+      DiscDbg('http ' + Copy(req, 1, 40));
       p := Pos(#13#10, req);
       line := Copy(req, 1, p - 1);
       body := Copy(req, Pos(#13#10#13#10, req) + 4, Length(req));
@@ -308,6 +324,9 @@ begin
     else
       Self_.Port := LsDefaultPort;
   end;
+  DiscDbg('start answer=' + IntToStr(Ord(Answer)) +
+          ' announcePort=' + IntToStr(Self_.Port) +
+          ' listen=' + IntToStr(Listen));
   if Sock >= 0 then
   begin
     LsDiscAnnounce;
@@ -332,6 +351,7 @@ begin
   if fpBind(s, @addr, SizeOf(addr)) <> 0 then
   begin
     Err := 'cannot bind UDP port ' + IntToStr(GroupPort);
+    DiscDbg('start bind-fail ' + Err);
     CloseSocket(s);
     Exit;
   end;
@@ -342,11 +362,13 @@ begin
                   SizeOf(mreq)) <> 0 then
   begin
     Err := 'cannot join multicast group ' + LsMulticastAddr;
+    DiscDbg('start join-fail ' + Err);
     CloseSocket(s);
     Exit;
   end;
   fpFcntl(s, F_SETFL, fpFcntl(s, F_GETFL) or O_NONBLOCK);
   Sock := s;
+  DiscDbg('start ok group=' + IntToStr(GroupPort));
   LsDiscAnnounce;
   Result := True;
 end;
@@ -367,10 +389,13 @@ var
   n: ssize_t;
   body: AnsiString;
   info: TDeviceInfo;
-  announce: Boolean;
+    announce: Boolean;
 begin
   Result := ServeListener;
-  if Sock < 0 then Exit;
+  if Sock < 0 then
+  begin
+    Exit;
+  end;
   repeat
     flen := SizeOf(from);
     n := fpRecvFrom(Sock, @buf[0], SizeOf(buf), 0, @from, @flen);
@@ -379,6 +404,7 @@ begin
     if LsDiscTrace then
       WriteLn('recv  ', NetAddrToStr(from.sin_addr), ':', ntohs(from.sin_port),
               '  ', body);
+    DiscDbg('recv ' + Copy(body, 1, 70));
     if not ParseAnnounce(body, info, announce) then Continue;
     if (info.Fingerprint <> '') and (info.Fingerprint = Self_.Fingerprint) then
       Continue;                                   // our own loopback
