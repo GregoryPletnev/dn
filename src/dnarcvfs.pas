@@ -18,7 +18,10 @@ type
     FEntries: array of TVfsItem;     // full inner paths in Name
     FLoaded: Boolean;
     FLoadErr: AnsiString;
+    { '' or the bsdtar option that recodes OEM (DOS) entry names }
+    FHdrOpt: AnsiString;
     function EnsureLoaded: Boolean;
+    function ZipArg(const Name: AnsiString): AnsiString;
     function IsZip: Boolean;
   public
     constructor Create(const ArchivePath: AnsiString);
@@ -78,6 +81,28 @@ begin
   Result := LowerCase(ExtractFileExt(FArchive)) = '.zip';
 end;
 
+{ bsdtar prints a name byte it cannot show in the locale as \ooo (octal);
+  a real backslash comes out as \\. Such names are DOS-era: ZIPs without
+  the UTF-8 flag keep them in the OEM code page, CP866 for Russian. }
+function HasRawNameBytes(const s: AnsiString): Boolean;
+var
+  i: Integer;
+begin
+  i := 1;
+  while i < Length(s) - 2 do
+  begin
+    if s[i] = '\' then
+    begin
+      if (s[i + 1] in ['0'..'3']) and (s[i + 2] in ['0'..'7']) and
+         (s[i + 3] in ['0'..'7']) then
+        Exit(True);
+      Inc(i);                       // skip the escaped character
+    end;
+    Inc(i);
+  end;
+  Result := False;
+end;
+
 function NormEntry(const s: AnsiString): AnsiString;
 begin
   Result := s;
@@ -98,8 +123,21 @@ begin
   FLoaded := True;
   FLoadErr := '';
   SetLength(FEntries, 0);
+  FHdrOpt := '';
   rc := RunCapture('bsdtar -tvf ' + Q(FArchive), outp, 'Reading archive',
                    ExtractFileName(FArchive), 'entries');
+  if (rc = 0) and HasRawNameBytes(outp) then
+  begin
+    { names in a DOS code page: read them as CP866, so they show as text
+      and the same (UTF-8) names find the entries again on extract }
+    if RunCapture('bsdtar --options hdrcharset=CP866 -tvf ' + Q(FArchive),
+                  full, 'Reading archive', ExtractFileName(FArchive),
+                  'entries') = 0 then
+    begin
+      outp := full;
+      FHdrOpt := '--options hdrcharset=CP866 ';
+    end;
+  end;
   if rc <> 0 then
   begin
     if rc = RunCancelledExit then
@@ -194,11 +232,11 @@ begin
   Err := '';
   { subshell keeps the inner "> dest" redirect intact — RunCapture appends
     its own stdout redirect to the whole command }
-  Result := RunCapture('( bsdtar -xOf ' + Q(FArchive) + ' ' + Q(Path) +
+  Result := RunCapture('( bsdtar ' + FHdrOpt + '-xOf ' + Q(FArchive) + ' ' + Q(Path) +
                        ' > ' + Q(LocalDest) + ' )', outp, 'Extracting', Path) = 0;
   { bsdtar of some formats stores './name' }
   if not Result then
-    Result := RunCapture('( bsdtar -xOf ' + Q(FArchive) + ' ' + Q('./' + Path) +
+    Result := RunCapture('( bsdtar ' + FHdrOpt + '-xOf ' + Q(FArchive) + ' ' + Q('./' + Path) +
                          ' > ' + Q(LocalDest) + ' )', outp, 'Extracting',
                          Path) = 0;
   if not Result then
@@ -215,9 +253,9 @@ begin
   tmp := GetTempDir + 'dnarc-' + IntToStr(GetProcessID) + '-' +
          IntToStr(Random(1000000));
   ForceDirectories(tmp);
-  rc := RunCapture('bsdtar -xf ' + Q(FArchive) + ' -C ' + Q(tmp) + ' ' +
+  rc := RunCapture('bsdtar ' + FHdrOpt + '-xf ' + Q(FArchive) + ' -C ' + Q(tmp) + ' ' +
                    Q(Path) + ' ' + Q(Path + '/*') + ' 2>/dev/null || ' +
-                   'bsdtar -xf ' + Q(FArchive) + ' -C ' + Q(tmp) + ' ' +
+                   'bsdtar ' + FHdrOpt + '-xf ' + Q(FArchive) + ' -C ' + Q(tmp) + ' ' +
                    Q('./' + Path) + ' ' + Q('./' + Path + '/*'), outp,
                    'Extracting', Path);
   if (rc <> 0) or not DirectoryExists(tmp + '/' + Path) then
@@ -289,12 +327,20 @@ begin
     Err := 'deleting is only supported in .zip archives';
     Exit(False);
   end;
-  if IsDir then arg := Q(Path) + ' ' + Q(Path + '/*')
-  else arg := Q(Path);
+  if IsDir then arg := ZipArg(Path) + ' ' + ZipArg(Path + '/*')
+  else arg := ZipArg(Path);
   Result := RunCapture('zip -qd ' + Q(FArchive) + ' ' + arg, outp, 'Deleting',
                        ExtractFileName(FArchive)) = 0;
   if not Result then Err := 'zip -d failed: ' + Trim(outp);
   FLoaded := False;
+end;
+
+{ a shell word for zip: the entry's name as stored, so a recoded (CP866)
+  name goes back to its OEM bytes }
+function TArchiveVFS.ZipArg(const Name: AnsiString): AnsiString;
+begin
+  if FHdrOpt = '' then Exit(Q(Name));
+  Result := '"$(printf %s ' + Q(Name) + ' | iconv -f UTF-8 -t CP866)"';
 end;
 
 function TArchiveVFS.Display(const Path: AnsiString): AnsiString;

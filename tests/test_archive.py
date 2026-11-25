@@ -139,3 +139,48 @@ def test_edit_inside_zip_writes_back(dna, arc_sandbox):
         ['bsdtar', '-xOf', str(arc_sandbox / 'left' / 'data.zip'), 'f1.txt'],
         capture_output=True, text=True).stdout
     assert out == 'EDITED zip file one\n', 'zip member updated: %r' % out
+
+
+def make_oem_zip(path):
+    """A DOS/Windows-era zip: a Russian name in CP866 bytes, no UTF-8 flag
+    (Python would set the flag, so a same-length placeholder is patched)."""
+    import zipfile
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('PDS/Cardserv.exe - XXXXX.lnk', b'shortcut\n')
+        z.writestr('PDS/plain.txt', b'plain\n')
+    raw = path.read_bytes().replace(b'XXXXX', 'Ярлык'.encode('cp866'))
+    path.write_bytes(raw)
+
+
+def test_oem_named_entries_show_and_extract(sandbox):
+    make_oem_zip(sandbox / 'left' / 'oem.zip')
+    s = make_session(sandbox)
+    try:
+        s.wait_text('oem.zip')
+        s.click_on('oem.zip', panel='left')
+        s.key('ENTER')
+        s.wait_text('PDS')
+        s.click_on('PDS', panel='left')
+        s.key('ENTER')
+        # the name is read as CP866 text, not bsdtar's \237 escapes
+        s.wait_text('Cardserv.exe - Ярлы')
+        s.click_on('Cardserv.exe - Ярлы', panel='left')
+        s.key('F5')
+        s.wait_text('Copy "')
+        s.key('ENTER')
+        got = sandbox / 'right' / 'Cardserv.exe - Ярлык.lnk'
+        s.wait_for(lambda _: got.exists(), desc='the entry extracted')
+        assert got.read_bytes() == b'shortcut\n'
+        assert s.row_of('Error') is None, s.dump()
+        # deleting finds the entry by its stored (CP866) name
+        s.click_on('Cardserv.exe - Ярлы', panel='left')
+        s.key('F8')
+        s.wait_text('Delete "')
+        s.key('ENTER')
+        s.wait_for(lambda x: not any('Ярлы' in l[:40] for l in x.display()),
+                   desc='deleted from the archive panel')
+        out = subprocess.run(['bsdtar', '-tf', str(sandbox / 'left' / 'oem.zip')],
+                             capture_output=True).stdout
+        assert b'.lnk' not in out and b'plain.txt' in out, out
+    finally:
+        s.close()
