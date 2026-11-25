@@ -1989,11 +1989,9 @@ procedure SaverSetupPreview(Cur, py, px, ph, pw: Integer); forward;
   contiguous. This maps a list position to the sv* kind; index 0 is the
   disabled entry (svOff). }
 const
-  SaverKindByPos: array[0..9] of Integer =
+  SaverKindByPos: array[0..10] of Integer =
     (svOff, svStarSky, svClock, svBlank, svWater, svFire, svColines,
-     svBundles, svChik, svAscope);
-
-
+     svBundles, svChik, svAscope, svDactyl);
 
 procedure DoSaverSetup;
 var
@@ -2012,6 +2010,7 @@ begin
     L.Add('Bundles (DOS BUNDLES)');
     L.Add('CHIK.SS walking hole');
     L.Add('Oscilloscope (DOS ASCOPE)');
+    L.Add('Pterodactyl (DOS DACTYL)');
     mins := Opt.SaverDelay;
     if mins <= 0 then mins := 5;
     { open on the configured saver, so OK without a move keeps it;

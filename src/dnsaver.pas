@@ -22,6 +22,7 @@ const
   svBundles = 6;   { BUNDLES.SS bouncing line bundles }
   svChik    = 7;   { CHIK.SS walking blank box (dnchiksav) }
   svAscope  = 8;   { ASCOPE.SS oscilloscope Lissajous (unit dnascopesav) }
+  svDactyl  = 9;   { DACTYL.SS flapping pterodactyl (unit dndactylsav) }
 
 { seconds of inactivity before the saver starts; 0 = disabled.
   DN_SAVER_SECONDS overrides the configured minutes (for tests/preview). }
@@ -38,7 +39,7 @@ implementation
 
 uses
   SysUtils, ncurses, dnscreen, dnoptions, dndossav, dnbundlessav, dnchiksav,
-  dnascopesav;
+  dnascopesav, dndactylsav;
 
 const
   { pairs 30..37: COLOR_* foreground on black, private to the saver }
@@ -359,6 +360,7 @@ var
   PvChikClk: TChikClock;
   PvChikFill: array of Word;
   PvScope: TAscopeSim;
+  PvDactyl: TDactylSim;
   PvTick: QWord = 0;
   PvClockX, PvClockY, PvClockDX, PvClockDY, PvClockDdy, PvClockClr: Integer;
 
@@ -410,6 +412,12 @@ begin
         AscopeInit(PvScope);
         { warm up so the picker preview already shows the traced figure }
         for i := 1 to 10 do AscopeStep(PvScope);
+      end;
+    svDactyl:
+      begin
+        DactylInit(PvDactyl);
+        { warm up so the bird shows mid-flight inside the preview box }
+        for i := 1 to 60 do DactylStep(PvDactyl);
       end;
   end;
 end;
@@ -530,6 +538,12 @@ begin
         AscopeStep(PvScope);
         AscopePaint(PvScope, py, px, ph, pw);
       end;
+    svDactyl:
+      begin
+        InitDactylPairs;
+        DactylStep(PvDactyl);
+        PaintDactylRect(PvDactyl, py, px, ph, pw);
+      end;
   end;
 end;
 
@@ -585,6 +599,15 @@ begin
   begin
     InitSaverPairs;
     RunScope;
+    timeout(1000);
+    erase;
+    redrawwin(stdscr);
+    Exit;
+  end;
+  if Kind = svDactyl then
+  begin
+    InitSaverPairs;
+    RunDactylSaver;
     timeout(1000);
     erase;
     redrawwin(stdscr);

@@ -176,3 +176,30 @@ def test_saver_picker_shows_a_live_preview(sandbox):
     finally:
         s.close()
 
+
+
+def test_dactyl_saver_flies_across_and_wakes(sandbox):
+    cfg = sandbox / 'cfg'
+    cfg.mkdir(exist_ok=True)
+    (cfg / 'options').write_text('saver_type=9\nsaver_delay=1\n')
+    s = make_session(sandbox, env={'DN_SAVER_SECONDS': '2'})
+    try:
+        s.wait_text('a.txt')
+        s.wait_gone('Left', timeout=10)
+
+        def bird_cols():
+            cols = [x for line in s.display()
+                    for x, ch in enumerate(line) if ch in '█▀▄']
+            return (min(cols), max(cols)) if cols else None
+
+        s.wait_for(lambda _: bird_cols() is not None, desc='the bird is drawn')
+        first = bird_cols()
+        # 16 px per step of ~165 ms on a 640-px screen: it moves visibly
+        s.wait_for(lambda _: bird_cols() and bird_cols()[1] > first[1] + 2,
+                   timeout=5, desc='the bird flies right')
+        s.send('Z')
+        s.wait_text('Left', timeout=5)
+        s.wait_text('a.txt')
+        assert all('Z' not in l for l in s.display()), s.dump()
+    finally:
+        s.close()

@@ -148,7 +148,7 @@ begin
     p := StrToIntDef(L.Values['saver_type'], Opt.SaverType);
     { dnsaver kinds 0..8 are wired: 0..2 the built-ins, 3..5 the DOS
       savers, 6 bundles, 7 CHIK, 8 ASCOPE; the rest are unimplemented. }
-    if (p >= 0) and (p <= 8) then Opt.SaverType := p;
+    if (p >= 0) and (p <= 9) then Opt.SaverType := p;
     p := StrToIntDef(L.Values['player_volume'], Opt.PlayerVolume);
     if (p >= 0) and (p <= 100) then Opt.PlayerVolume := p;
     p := StrToIntDef(L.Values['player_viz'], Opt.PlayerViz);

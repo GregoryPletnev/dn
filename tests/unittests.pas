@@ -7,7 +7,7 @@ program unittests;
 uses
   BaseUnix, SysUtils, Classes, dnscreen, dnpanel, dnfileops, dnuu, dnvfs, dnsftp,
   dnsession, dnusermenu, dnhighlite, dnplaylist, dnaudio, dnlsproto,
-  dnhtml, dncss, dnhttp, dnlayout, dnpath, dnsha256, dnlsident, process, dncrypto, dnvault, dndb, dnfind, dnmagic, dntermid, dnfonts, dndossav, dnbundlessav, dnchiksav, dnascopesav;
+  dnhtml, dncss, dnhttp, dnlayout, dnpath, dnsha256, dnlsident, process, dncrypto, dnvault, dndb, dnfind, dnmagic, dntermid, dnfonts, dndossav, dnbundlessav, dnchiksav, dnascopesav, dndactylsav;
 
 var
   Failures: Integer = 0;
@@ -3059,6 +3059,73 @@ end;
 
 { ASCOPE.SS port: a 3:2 Lissajous figure with a one-step Y phase drift
   per frame and a phosphor afterglow. }
+{ DACTYL.SS: ground truth from tools/re/dactyl_oracle.py, a register-level
+  model of the original blitter (checksum of plane 3 after N BIOS ticks),
+  plus facts read off the original directly }
+procedure TestDactyl;
+var
+  S: TDactylSim;
+  n, minx, maxx, miny, maxy, x, y: Integer;
+
+  procedure Ticks(k: Integer);
+  var
+    j: Integer;
+  begin
+    for j := 1 to k do DactylStep(S);
+  end;
+
+begin
+  DactylInit(S);
+  Check((S.X = 0) and (S.Y = 80) and (S.Frame = 0) and (S.Duration = 3),
+        'dactyl starts at x 0, y 80, frame 0, 3 ticks a step');
+  Check(DactylChecksum(S) = 0, 'dactyl starts on a black screen');
+  Ticks(2);
+  Check(DactylChecksum(S) = 0, 'dactyl draws nothing before 3 ticks');
+  Ticks(1);
+  Check((S.X = 16) and (S.Frame = 1), 'dactyl moves 16 px and flaps');
+  CheckEq(IntToStr(DactylChecksum(S)), '3614711653', 'dactyl checksum after 3');
+  { frame 0 sits in the 256x320 box right of the 16-pixel trail at x 0 }
+  minx := 9999; maxx := -1; miny := 9999; maxy := -1; n := 0;
+  for y := 0 to DcScreenH - 1 do
+    for x := 0 to DcScreenW - 1 do
+      if DactylPixel(S, x, y) then
+      begin
+        Inc(n);
+        if x < minx then minx := x;
+        if x > maxx then maxx := x;
+        if y < miny then miny := y;
+        if y > maxy then maxy := y;
+      end;
+  Check(n > 2000, 'dactyl frame 0 is a solid shape (' + IntToStr(n) + ' px)');
+  Check((minx >= 16) and (maxx < 16 + 256) and (miny >= 80) and (maxy < 400),
+        Format('dactyl frame 0 inside its box: x %d..%d y %d..%d',
+               [minx, maxx, miny, maxy]));
+  Ticks(3);
+  CheckEq(IntToStr(DactylChecksum(S)), '671719528', 'dactyl checksum after 6');
+  Ticks(30);
+  Check((S.X = 192) and (S.Frame = 0), 'dactyl flap cycle wraps after 12');
+  CheckEq(IntToStr(DactylChecksum(S)), '1034343115', 'dactyl checksum after 36');
+  Ticks(81);
+  Check((S.X = 624) and (S.Frame = 3), 'dactyl near the right edge');
+  CheckEq(IntToStr(DactylChecksum(S)), '3866144471', 'dactyl checksum after 117');
+  Ticks(3);
+  Check((S.X = 0) and (S.Frame = 4), 'dactyl wraps at x 640');
+  CheckEq(IntToStr(DactylChecksum(S)), '3206701196', 'dactyl checksum after 120');
+  Ticks(3);
+  CheckEq(IntToStr(DactylChecksum(S)), '2611855819', 'dactyl checksum after 123');
+  Ticks(237);
+  CheckEq(IntToStr(DactylChecksum(S)), '1125953483', 'dactyl checksum after 360');
+  { the bird never leaves the rows the blitter owns (79..399) }
+  n := 0;
+  for y := 0 to 78 do
+    for x := 0 to DcScreenW - 1 do
+      if DactylPixel(S, x, y) then Inc(n);
+  for y := 401 to DcScreenH - 1 do
+    for x := 0 to DcScreenW - 1 do
+      if DactylPixel(S, x, y) then Inc(n);
+  Check(n = 0, 'dactyl stays in its band');
+end;
+
 procedure TestAscope;
 var
   S: TAscopeSim;
@@ -3153,6 +3220,7 @@ begin
   TestBundles;
   TestChik;
   TestAscope;
+  TestDactyl;
   if Failures = 0 then
     WriteLn(Checks, ' unit checks passed')
   else
