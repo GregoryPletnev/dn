@@ -12,6 +12,7 @@ need() {
 
 need curl
 need dpkg
+need apt-get
 
 arch="$(dpkg --print-architecture)"
 case "$arch" in
@@ -23,6 +24,7 @@ case "$arch" in
 esac
 
 tmp="$(mktemp -d)"
+chmod 755 "$tmp"          # apt reads the package as its own user
 trap 'rm -rf "$tmp"' EXIT
 
 deb="$tmp/dn-datanavigator.deb"
@@ -38,10 +40,9 @@ if [[ "$(id -u)" != "0" ]]; then
 fi
 
 echo "Installing DN - DataNavigator..."
-if ! "${sudo_cmd[@]}" dpkg -i "$deb"; then
-    echo "Resolving package dependencies..."
-    "${sudo_cmd[@]}" apt-get update
-    "${sudo_cmd[@]}" apt-get install -f -y
-fi
+# apt, not dpkg -i: it brings the tools dn calls (archives, SFTP, SQLite,
+# LocalSend over HTTPS) along
+"${sudo_cmd[@]}" apt-get update
+"${sudo_cmd[@]}" apt-get install -y "$deb"
 
 echo "Done. Run: dn"
