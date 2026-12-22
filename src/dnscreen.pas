@@ -50,6 +50,15 @@ const
   cpCmdPrompt  = 51; // command line prompt (the path)
   cpInbox      = 39; // unread-inbox badge: bright yellow on red, any palette
                      // (39: clear of the savers' 30..38 and 52..59)
+  { hot letters (the ~X~ of a caption) over the pair they sit in (60..63,
+    below the browser's 64..) }
+  cpMenuHot    = 60; // in a menu title / item
+  cpMenuSelHot = 61; // in the selected menu title / item
+  cpDlgHot     = 62; // in dialog text, a label or an unfocused button
+  cpDlgBtnHot  = 63; // in the focused dialog button
+
+  { Alt+key as GetKey returns it: KEY_ALT + the key's code }
+  KEY_ALT = 3000;
 
   { Mouse button masks for NCURSES_MOUSE_VERSION = 2 (5 bits per button,
     mask = m shl ((btn-1)*5)). The FPC binding's BUTTON* constants use the
@@ -185,6 +194,22 @@ function PadLeft(const s: AnsiString; w: Integer): AnsiString;
 function PadRight(const s: AnsiString; w: Integer): AnsiString;
 function Rep(const s: AnsiString; n: Integer): AnsiString;
 
+{ hot keys, Turbo Vision style: '~O~K' shows 'OK' with the O in the hot
+  pair; '~~' is a literal tilde. HotText is the caption as shown, HotChar
+  the upcased first character of the first ~..~ part (#0 when none). }
+function HotText(const s: AnsiString): AnsiString;
+function HotChar(const s: AnsiString): Char;
+{ the hot pair that goes with a base pair (cpDialog -> cpDlgHot, ...) }
+function HotPairOf(pair: Integer): Integer;
+{ draw s with its ~..~ parts in HotPairOf(pair) }
+procedure PutHot(y, x: Integer; const s: AnsiString; pair: Integer);
+{ True when key k (a plain letter or KEY_ALT + letter) is the hot key of s }
+function IsHotKey(k: LongInt; const s: AnsiString): Boolean;
+{ getch with Alt+key folded into KEY_ALT + code (Alt reaches us as ESC and
+  the key); a lone ESC and ESC + a non-printable stay 27, an escape
+  sequence of an unknown key is dropped (ERR) }
+function GetKey: LongInt;
+
 { UTF-8 helpers: display width = codepoints (CJK double-width not handled) }
 function Utf8CharBytes(const s: AnsiString; bytePos: Integer): Integer;
 function Utf8Len(const s: AnsiString): Integer;
@@ -270,7 +295,15 @@ const
   VgaToAnsi: array[0..7] of Integer = (0, 4, 2, 6, 1, 5, 3, 7);
 
 const
-  PalettePairs = [cpFrame..cpViewer, cpFrameInact..cpCmdPrompt];
+  PalettePairs = [cpFrame..cpViewer, cpFrameInact..cpCmdPrompt,
+                  cpMenuHot..cpDlgBtnHot];
+  { the DN shortcut attributes the hot pairs take their fg from: CMenuView
+    3 (shortcut) and 6 (selected shortcut), CGrayDialog 9 (label shortcut)
+    and 14 (button shortcut) }
+  DnMenuShortcut    = 4;
+  DnMenuSelShortcut = 7;
+  DnLabelShortcut   = 40;
+  DnButtonShortcut  = 45;
 
 var
   { pairs whose foreground needs A_BOLD to be bright (8-color terminals) }
@@ -286,6 +319,20 @@ begin
   Result := -1;
 end;
 
+{ the shortcut's fg on the base's bg: our buttons sit on the dialog
+  background, not on DN's button face, and a few palettes give a selected
+  menu item the same color for its shortcut. A fg that would vanish into the bg
+  (or match the base text) flips its brightness instead. }
+function HotAttr(Shortcut, Base: Byte): Byte;
+var
+  fg: Byte;
+begin
+  fg := Shortcut and 15;
+  if (fg = Base shr 4) or (fg = Base and 15) then fg := (Base and 15) xor 8;
+  if fg = Base shr 4 then fg := Base and 15;
+  Result := (Base and $F0) or fg;
+end;
+
 function DnPairAttr(Pal, Pair: Integer): Byte;
 var
   i: Integer;
@@ -294,6 +341,14 @@ begin
   if Pair = cpCmdLine then Exit($07);        // TCommandLine.Draw: fixed
   if Pair = cpCmdPrompt then Exit($0F);
   if (Pal < 0) or (Pal >= DnPalCount) then Pal := 0;
+  if Pair = cpMenuHot then
+    Exit(HotAttr(DnPalettes[Pal].Attr[DnMenuShortcut], DnPairAttr(Pal, cpMenuBar)));
+  if Pair = cpMenuSelHot then
+    Exit(HotAttr(DnPalettes[Pal].Attr[DnMenuSelShortcut], DnPairAttr(Pal, cpMenuSel)));
+  if Pair = cpDlgHot then
+    Exit(HotAttr(DnPalettes[Pal].Attr[DnLabelShortcut], DnPairAttr(Pal, cpDialog)));
+  if Pair = cpDlgBtnHot then
+    Exit(HotAttr(DnPalettes[Pal].Attr[DnButtonShortcut], DnPairAttr(Pal, cpDlgBtnSel)));
   for i := 0 to High(PairDnIndex) do
     if PairDnIndex[i].Pair = Pair then
       Exit(DnPalettes[Pal].Attr[PairDnIndex[i].Index]);
@@ -388,6 +443,8 @@ begin
     SetDnPair(Pal, PairDnIndex2[i].Pair, DnPairAttr(Pal, PairDnIndex2[i].Pair));
   SetDnPair(Pal, cpCmdLine, DnPairAttr(Pal, cpCmdLine));
   SetDnPair(Pal, cpCmdPrompt, DnPairAttr(Pal, cpCmdPrompt));
+  for i := cpMenuHot to cpDlgBtnHot do
+    SetDnPair(Pal, i, DnPairAttr(Pal, i));
   { user highlight groups and syntax classes keep their own foregrounds
     on the panel / viewer background of the palette }
   PanelBG := DnTermColor(Pal, DnPairAttr(Pal, cpFile) shr 4, COLORS);
@@ -859,6 +916,127 @@ begin
     attr := attr or A_BOLD;
   attrset(attr);
   mvaddstr(y, x, PChar(s));
+end;
+
+function HotText(const s: AnsiString): AnsiString;
+var
+  i: Integer;
+begin
+  Result := '';
+  i := 1;
+  while i <= Length(s) do
+  begin
+    if s[i] = '~' then
+    begin
+      if (i < Length(s)) and (s[i + 1] = '~') then
+      begin
+        Result := Result + '~';
+        Inc(i);
+      end;
+    end
+    else
+      Result := Result + s[i];
+    Inc(i);
+  end;
+end;
+
+function HotChar(const s: AnsiString): Char;
+var
+  i: Integer;
+begin
+  i := 1;
+  while i < Length(s) do
+  begin
+    if s[i] = '~' then
+    begin
+      if s[i + 1] <> '~' then Exit(UpCase(s[i + 1]));
+      Inc(i);
+    end;
+    Inc(i);
+  end;
+  Result := #0;
+end;
+
+function HotPairOf(pair: Integer): Integer;
+begin
+  case pair of
+    cpMenuBar:   Result := cpMenuHot;
+    cpMenuSel:   Result := cpMenuSelHot;
+    cpDlgBtnSel: Result := cpDlgBtnHot;
+  else
+    Result := cpDlgHot;
+  end;
+end;
+
+procedure PutHot(y, x: Integer; const s: AnsiString; pair: Integer);
+var
+  i, cx: Integer;
+  hot: Boolean;
+  part: AnsiString;
+
+  procedure Flush;
+  begin
+    if part = '' then Exit;
+    if hot then PutStr(y, cx, part, HotPairOf(pair))
+    else PutStr(y, cx, part, pair);
+    Inc(cx, Utf8Width(part));
+    part := '';
+  end;
+
+begin
+  cx := x;
+  hot := False;
+  part := '';
+  i := 1;
+  while i <= Length(s) do
+  begin
+    if s[i] = '~' then
+    begin
+      if (i < Length(s)) and (s[i + 1] = '~') then
+      begin
+        part := part + '~';
+        Inc(i);
+      end
+      else
+      begin
+        Flush;
+        hot := not hot;
+      end;
+    end
+    else
+      part := part + s[i];
+    Inc(i);
+  end;
+  Flush;
+end;
+
+function IsHotKey(k: LongInt; const s: AnsiString): Boolean;
+var
+  c: Char;
+begin
+  if k >= KEY_ALT then Dec(k, KEY_ALT);
+  if (k < 33) or (k > 126) then Exit(False);
+  c := HotChar(s);
+  Result := (c <> #0) and (UpCase(Chr(k)) = c);
+end;
+
+function GetKey: LongInt;
+begin
+  Result := getch;
+  { DecodeSeq hands an unknown ESC sequence back as 27 with its bytes in
+    PushQ: a printable first byte there is the Alt-ed key. A longer CSI/SS3
+    sequence is a key we do not know (Ctrl+Left = ESC [1;5D): drop it whole,
+    or its last letter would act as a hot key }
+  if (Result = 27) and (PushQ <> '') and (PushQ[1] >= ' ') and (PushQ[1] < #127) then
+  begin
+    if (Length(PushQ) > 1) and (PushQ[1] in ['[', 'O']) then
+    begin
+      PushQ := '';
+      Exit(ERR);
+    end;
+    Result := KEY_ALT + Ord(PushQ[1]);
+    Delete(PushQ, 1, 1);
+  end;
 end;
 
 procedure FillRow(y, x, w: Integer; pair: Integer);

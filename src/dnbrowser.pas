@@ -380,7 +380,7 @@ begin
     for j := 0 to High(PairOf[0]) do
       PairOf[i, j] := 0;
   { above every fixed dnscreen pair and the saver range 52..59 }
-  PairNext := 60;
+  PairNext := 64;            // 60..63: dnscreen hot pairs
   FetchAndRender(Url);
 end;
 

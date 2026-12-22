@@ -79,7 +79,7 @@ end;
 
 const
   Caps: array[0..7] of AnsiString =
-    ('Open', 'Mount', 'Unmount', 'Eject', 'Info', 'Refresh', 'Help', 'Esc');
+    ('Open', '~M~ount', '~U~nmount', '~E~ject', '~I~nfo', '~R~efresh', 'Help', 'Esc');
   Acts: array[0..7] of Char = ('o', 'm', 'u', 'e', 'i', 'r', 'h', 'x');
 
 procedure RefreshDisks;
@@ -171,8 +171,8 @@ var
       btns[j].Cap := Caps[j];
       btns[j].Act := Acts[j];
       btns[j].X0 := cx;
-      btns[j].X1 := cx + Length(Caps[j]) - 1;
-      cx := cx + Length(Caps[j]) + 2;
+      btns[j].X1 := cx + Length(HotText(Caps[j])) - 1;
+      cx := cx + Length(HotText(Caps[j])) + 2;
     end;
   end;
 
@@ -230,7 +230,7 @@ var
     PutStr(y + h - 1, x, bxSBL + Rep(bxSepH, w - 2) + bxSBR, cpDlgFrame);
     PutStr(y + h - 2, x + 1, StringOfChar(' ', w - 2), cpDialog);
     for j := 0 to High(btns) do
-      PutStr(y + h - 2, btns[j].X0, btns[j].Cap, cpDlgBtnSel);
+      PutHot(y + h - 2, btns[j].X0, btns[j].Cap, cpDlgBtnSel);
     refresh;
   end;
 

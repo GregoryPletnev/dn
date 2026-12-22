@@ -2823,6 +2823,48 @@ begin
         'pal: no 256 colors -> plain ANSI');
 end;
 
+procedure TestHotKeys;
+const
+  Base: array[0..3] of Integer = (cpMenuBar, cpMenuSel, cpDialog, cpDlgBtnSel);
+  Hot: array[0..3] of Integer = (cpMenuHot, cpMenuSelHot, cpDlgHot, cpDlgBtnHot);
+var
+  p, k: Integer;
+  b, h: Byte;
+  ok: Boolean;
+begin
+  CheckEq(HotText('~O~K'), 'OK', 'hot: text drops the marks');
+  CheckEq(HotText('~Enter~ panel  ~F2~ SQL'), 'Enter panel  F2 SQL', 'hot: key-name parts');
+  CheckEq(HotText('a~~b'), 'a~b', 'hot: ~~ is a tilde');
+  Check(HotChar('E~x~it') = 'X', 'hot: char upcased');
+  Check(HotChar('Plain') = #0, 'hot: none without marks');
+  Check(HotChar('~~x') = #0, 'hot: a literal tilde marks nothing');
+  Check(IsHotKey(Ord('c'), '~C~ancel'), 'hot: plain letter');
+  Check(IsHotKey(KEY_ALT + Ord('C'), '~C~ancel'), 'hot: Alt+letter');
+  Check(not IsHotKey(Ord('a'), '~C~ancel'), 'hot: other letter');
+  Check(not IsHotKey(-1, '~C~ancel'), 'hot: ERR is no key');
+  Check(HotPairOf(cpMenuSel) = cpMenuSelHot, 'hot: pair of a selected item');
+  Check(HotPairOf(cpDialog) = cpDlgHot, 'hot: pair of dialog text');
+  { DN default: red letters in the gray menu, yellow ones in a dialog }
+  Check(DnPairAttr(0, cpMenuHot) = $74, 'hot: default menu red on gray');
+  Check(DnPairAttr(0, cpDlgHot) = $7E, 'hot: default dialog yellow on gray');
+  { every palette: the letter sits on its pair's bg and stands out }
+  ok := True;
+  for p := 0 to DnPalCount - 1 do
+    for k := 0 to 3 do
+    begin
+      b := DnPairAttr(p, Base[k]);
+      h := DnPairAttr(p, Hot[k]);
+      if ((h shr 4) <> (b shr 4)) or ((h and 15) = (b and 15)) or
+         ((h and 15) = (h shr 4)) then
+      begin
+        ok := False;
+        WriteLn('  hot pair ', Hot[k], ' in ', DnPalettes[p].Id, ': ',
+                IntToHex(b, 2), ' -> ', IntToHex(h, 2));
+      end;
+    end;
+  Check(ok, 'hot: visible in every palette');
+end;
+
 procedure TestIsAppBundle;
 begin
   Check(IsAppBundle('/Applications/DN.app/Contents/MacOS/dn'),
@@ -3280,6 +3322,7 @@ begin
   TestDetectTerm;
   TestFontCatalog;
   TestDnPalettes;
+  TestHotKeys;
   TestDosSavers;
   TestBundles;
   TestChik;

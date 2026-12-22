@@ -41,7 +41,8 @@ function ListDialog(const Title: AnsiString; Items: TStrings;
 { A list with action keys: arrows/mouse move the cursor, a key from Keys
   (10 = Enter, a double click is Enter) ends the dialog with Result True,
   Key set and Cur on the row; Esc returns False. Works on an empty list
-  too (Cur = 0, for keys like Ins). Hint is shown under the rows. }
+  too (Cur = 0, for keys like Ins). Hint is shown under the rows, its
+  ~..~ parts (the key names) in the hot color. }
 function KeyListDialog(const Title, Hint: AnsiString; Items: TStrings;
                        const Keys: array of LongInt; var Cur: Integer;
                        out Key: LongInt): Boolean;
@@ -174,6 +175,24 @@ begin
     PutStr(y, x + (w - Length(Title) - 2) div 2, ' ' + Title + ' ', cpDlgFrame);
 end;
 
+const
+  BtnOK = '~O~K';
+  BtnCancel = '~C~ancel';
+
+{ '[ Cap ]' with Cap's hot letter, focused or not }
+procedure DrawBtn(y, x: Integer; const Cap: AnsiString; Focused: Boolean);
+begin
+  if Focused then PutHot(y, x, '[ ' + Cap + ' ]', cpDlgBtnSel)
+  else PutHot(y, x, '[ ' + Cap + ' ]', cpDialog);
+end;
+
+{ a MsgBox button caption: one without a ~ mark has its first letter hot }
+function BtnCap(const b: AnsiString): AnsiString;
+begin
+  if (b = '') or (Pos('~', b) > 0) then Result := b
+  else Result := '~' + b[1] + '~' + Copy(b, 2, MaxInt);
+end;
+
 function MsgBox(const Title, Msg: AnsiString;
                 const Buttons: array of AnsiString): Integer;
 var
@@ -195,13 +214,10 @@ var
     SetLength(btnX, Length(Buttons));
     for j := 0 to High(Buttons) do
     begin
-      cap := '[ ' + Buttons[j] + ' ]';
+      cap := BtnCap(Buttons[j]);
       btnX[j] := cx;
-      if j = focus then
-        PutStr(by, cx, cap, cpDlgBtnSel)
-      else
-        PutStr(by, cx, cap, cpDialog);
-      cx := cx + Length(cap) + 2;
+      DrawBtn(by, cx, cap, j = focus);
+      cx := cx + Length(HotText(cap)) + 6;
     end;
     refresh;
   end;
@@ -218,7 +234,7 @@ begin
       if Length(L[i]) + 4 > w then w := Length(L[i]) + 4;
     bw := 0;
     for i := 0 to High(Buttons) do
-      bw := bw + Length(Buttons[i]) + 6;
+      bw := bw + Length(HotText(Buttons[i])) + 6;
     if bw + 2 > w then w := bw + 2;
     if w > COLS - 4 then w := COLS - 4;
     WrapLines(L, w - 4);
@@ -231,7 +247,7 @@ begin
 
     repeat
       Draw;
-      ch := getch;
+      ch := GetKey;
       case ch of
         ERR: ;
         9, KEY_RIGHT: focus := (focus + 1) mod Length(Buttons);
@@ -243,12 +259,13 @@ begin
             if ((me.bstate and (mbtn1Clicked or mbtn1Pressed or mbtn1Double)) <> 0)
                and (me.y = by) then
               for j := 0 to High(Buttons) do
-                if (me.x >= btnX[j]) and (me.x < btnX[j] + Length(Buttons[j]) + 4) then
+                if (me.x >= btnX[j]) and
+                   (me.x < btnX[j] + Length(HotText(Buttons[j])) + 4) then
                   Exit(j);
       else
+        { a button's hot letter, plain or with Alt }
         for j := 0 to High(Buttons) do
-          if (Buttons[j] <> '') and
-             (UpCase(Chr(ch and $FF)) = UpCase(Buttons[j][1])) then
+          if IsHotKey(ch, BtnCap(Buttons[j])) then
             Exit(j);
       end;
     until False;
@@ -278,10 +295,8 @@ var
       if (focus = 0) and (j = cur) then pair := cpDlgSel else pair := cpDlgList;
       PutStr(y + 1 + j, x + 2, PadRight(mark + Items[j], w - 4), pair);
     end;
-    if focus = 1 then PutStr(by, okX, '[ OK ]', cpDlgBtnSel)
-    else PutStr(by, okX, '[ OK ]', cpDialog);
-    if focus = 2 then PutStr(by, cancelX, '[ Cancel ]', cpDlgBtnSel)
-    else PutStr(by, cancelX, '[ Cancel ]', cpDialog);
+    DrawBtn(by, okX, BtnOK, focus = 1);
+    DrawBtn(by, cancelX, BtnCancel, focus = 2);
     refresh;
   end;
 
@@ -313,7 +328,14 @@ begin
 
   repeat
     Draw;
-    ch := getch;
+    ch := GetKey;
+    { O / C (or with Alt): the buttons; the list rows take no letters }
+    if IsHotKey(ch, BtnOK) then
+    begin
+      Accept;
+      Exit(True);
+    end;
+    if IsHotKey(ch, BtnCancel) then Exit(False);
     case ch of
       ERR: ;
       10, 13, KEY_ENTER:
@@ -376,10 +398,8 @@ var
     end;
     PutStr(y + HlGroupCount + 1, x + 2,
            PadRight(' Space = color, Enter = edit masks', w - 4), cpDialog);
-    if focus = 1 then PutStr(by, okX, '[ OK ]', cpDlgBtnSel)
-    else PutStr(by, okX, '[ OK ]', cpDialog);
-    if focus = 2 then PutStr(by, cancelX, '[ Cancel ]', cpDlgBtnSel)
-    else PutStr(by, cancelX, '[ Cancel ]', cpDialog);
+    DrawBtn(by, okX, BtnOK, focus = 1);
+    DrawBtn(by, cancelX, BtnCancel, focus = 2);
     refresh;
   end;
 
@@ -404,7 +424,13 @@ begin
 
   repeat
     Draw;
-    ch := getch;
+    ch := GetKey;
+    if IsHotKey(ch, BtnOK) then
+    begin
+      Groups := tmp;
+      Exit(True);
+    end;
+    if IsHotKey(ch, BtnCancel) then Exit(False);
     case ch of
       ERR: ;
       10, 13, KEY_ENTER:
@@ -517,9 +543,8 @@ var
       cx := x + 2;
       for kk := 0 to High(footBtns) do
       begin
-        if footFocus = 2 + kk then pair := cpDlgBtnSel else pair := cpDialog;
-        PutStr(footRow + 1, cx, '[ ' + footBtns[kk] + ' ]', pair);
-        Inc(cx, Length(footBtns[kk]) + 6);
+        DrawBtn(footRow + 1, cx, footBtns[kk], footFocus = 2 + kk);
+        Inc(cx, Length(HotText(footBtns[kk])) + 6);
       end;
     end;
     refresh;
@@ -606,8 +631,8 @@ begin
   top := 0;
   footFocus := 0;
   footEdit := 0;
-  footBtns[0] := 'OK';
-  footBtns[1] := 'Cancel';
+  footBtns[0] := BtnOK;
+  footBtns[1] := BtnCancel;
   if HasFoot then
   begin
     footVal := FootValue^;
@@ -623,7 +648,18 @@ begin
       picks the row the user saw }
     if Assigned(OnRefresh) then
     begin
+      { rows may go as well as come: the cursor stays on its row, and when
+        that very row went it returns to row 0, never to a neighbour }
+      curText := '';
+      if cur < Items.Count then curText := Items[cur];
+      n := Items.Count;
       OnRefresh(Items);
+      if (cur >= Items.Count) or (Items[cur] <> curText) then
+      begin
+        k := Items.IndexOf(curText);
+        if k >= 0 then cur := k
+        else if Items.Count < n then cur := 0;
+      end;
       timeout(TickMs);      // a nested dialog may have changed it
     end;
     if Items.Count = 0 then Exit(-1);
@@ -633,7 +669,19 @@ begin
     if top > Items.Count - rows then top := Items.Count - rows;
     if top < 0 then top := 0;
     Draw;
-    ch := getch;
+    ch := GetKey;
+    { with the field row: Alt+O / Alt+C are its buttons at any focus
+      (plain letters jump in the list) }
+    if HasFoot and (ch >= KEY_ALT) then
+    begin
+      if IsHotKey(ch, footBtns[0]) then
+      begin
+        footVal := StrToIntDef(footText, footVal);
+        FootValue^ := footVal;
+        Exit(cur);
+      end;
+      if IsHotKey(ch, footBtns[1]) then Exit(-1);
+    end;
     { a mouse click is handled the same at any focus: on the field it
       focuses and edits, on a button it accepts or cancels }
     if (ch = KEY_MOUSE) and (getmouse(@me) = OK) and
@@ -648,11 +696,6 @@ begin
         footFocus := 0;
         if (me.bstate and mbtn1Double) <> 0 then Exit(cur);
         if Assigned(OnPreview) then
-      { rows may go as well as come: the cursor stays on its row, and when
-        that very row went it returns to row 0, never to a neighbour }
-      curText := '';
-      if cur < Items.Count then curText := Items[cur];
-      n := Items.Count;
         begin
           Layout;
           if cur < top then top := cur;
@@ -677,7 +720,7 @@ begin
         cx := x + 2;
         for k := 0 to High(footBtns) do
         begin
-          if (me.x >= cx) and (me.x < cx + Length(footBtns[k]) + 4) then
+          if (me.x >= cx) and (me.x < cx + Length(HotText(footBtns[k])) + 4) then
           begin
             if k = 0 then
             begin
@@ -688,7 +731,7 @@ begin
             else
               Exit(-1);
           end;
-          Inc(cx, Length(footBtns[k]) + 6);
+          Inc(cx, Length(HotText(footBtns[k])) + 6);
         end;
         Exit(-1);
       end;
@@ -838,7 +881,8 @@ begin
     info := info + IntToStr(Busy.Lines) + ' ' + Busy.CountWhat + '  ';
   info := info + secs;
   PutStr(y + 3, x + 2, Utf8PadRight(' ' + info, W - 4 - 12) +
-         Utf8PadRight('Esc cancel', 12), cpDialog);
+         StringOfChar(' ', 12), cpDialog);
+  PutHot(y + 3, x + W - 14, '~Esc~ cancel', cpDialog);
   refresh;
 end;
 
@@ -864,7 +908,11 @@ var
       else pair := cpDlgList;
       PutStr(y + 1 + j, x + 2, Utf8PadRight(s, w - 4), pair);
     end;
-    PutStr(y + h - 2, x + 2, Utf8PadRight(' ' + Hint, w - 4), cpDialog);
+    PutStr(y + h - 2, x + 2, StringOfChar(' ', w - 4), cpDialog);
+    if Utf8Width(HotText(Hint)) <= w - 6 then
+      PutHot(y + h - 2, x + 3, Hint, cpDialog)
+    else
+      PutStr(y + h - 2, x + 2, Utf8PadRight(' ' + HotText(Hint), w - 4), cpDialog);
     refresh;
   end;
 
@@ -880,7 +928,7 @@ var
 begin
   Result := False;
   Key := 0;
-  w := Utf8Width(Hint) + 6;
+  w := Utf8Width(HotText(Hint)) + 6;
   if w < 50 then w := 50;
   for i := 0 to Items.Count - 1 do
     if Utf8Width(Items[i]) + 6 > w then w := Utf8Width(Items[i]) + 6;
@@ -1174,7 +1222,8 @@ var
     for j := 0 to High(Fields) do
     begin
       fy := y + 1 + j;
-      PutStr(fy, x + 2, Utf8PadRight(Fields[j].Caption, lw), cpDialog);
+      PutStr(fy, x + 2, StringOfChar(' ', lw), cpDialog);
+      PutHot(fy, x + 2, Fields[j].Caption, cpDialog);
       case Fields[j].Kind of
         fkText:
           begin
@@ -1209,10 +1258,8 @@ var
           end;
       end;
     end;
-    if cur = n then PutStr(by, okX, '[ OK ]', cpDlgBtnSel)
-    else PutStr(by, okX, '[ OK ]', cpDialog);
-    if cur = n + 1 then PutStr(by, cancelX, '[ Cancel ]', cpDlgBtnSel)
-    else PutStr(by, cancelX, '[ Cancel ]', cpDialog);
+    DrawBtn(by, okX, BtnOK, cur = n);
+    DrawBtn(by, cancelX, BtnCancel, cur = n + 1);
     refresh;
   end;
 
@@ -1245,7 +1292,8 @@ begin
   n := Length(Fields);
   lw := 0;
   for i := 0 to n - 1 do
-    if Utf8Width(Fields[i].Caption) + 1 > lw then lw := Utf8Width(Fields[i].Caption) + 1;
+    if Utf8Width(HotText(Fields[i].Caption)) + 1 > lw then
+      lw := Utf8Width(HotText(Fields[i].Caption)) + 1;
   w := 72;
   if w > COLS - 4 then w := COLS - 4;
   fw := w - 4 - lw;
@@ -1258,7 +1306,26 @@ begin
   cur := 0;
   repeat
     Draw;
-    ch := getch;
+    ch := GetKey;
+    { Alt+letter: the field whose caption marks it (a check box also
+      flips), else OK / Cancel; plain letters type into a text field }
+    if ch >= KEY_ALT then
+    begin
+      for i := 0 to n - 1 do
+        if IsHotKey(ch, Fields[i].Caption) then
+        begin
+          cur := i;
+          if Fields[i].Kind = fkCheck then Fields[i].Checked := not Fields[i].Checked;
+          ch := ERR;
+          Break;
+        end;
+      if ch <> ERR then
+      begin
+        if IsHotKey(ch, BtnOK) then Exit(True);
+        if IsHotKey(ch, BtnCancel) then Exit(False);
+      end;
+      Continue;
+    end;
     case ch of
       ERR: ;
       27: Exit(False);
@@ -1373,10 +1440,8 @@ var
     if focus = 0 then  // visible caret cell
       PutStr(y + 2, x + 2 + caret - ofs,
              Utf8Copy(vis + ' ', caret - ofs + 1, 1), cpCursor);
-    if focus = 1 then PutStr(by, okX, '[ OK ]', cpDlgBtnSel)
-    else PutStr(by, okX, '[ OK ]', cpDialog);
-    if focus = 2 then PutStr(by, cancelX, '[ Cancel ]', cpDlgBtnSel)
-    else PutStr(by, cancelX, '[ Cancel ]', cpDialog);
+    DrawBtn(by, okX, BtnOK, focus = 1);
+    DrawBtn(by, cancelX, BtnCancel, focus = 2);
     refresh;
   end;
 
@@ -1397,7 +1462,14 @@ begin
 
   repeat
     Draw;
-    ch := getch;
+    ch := GetKey;
+    { letters type into the line: the buttons take Alt+O / Alt+C }
+    if ch >= KEY_ALT then
+    begin
+      if IsHotKey(ch, BtnOK) then Exit(True);
+      if IsHotKey(ch, BtnCancel) then Exit(False);
+      Continue;
+    end;
     case ch of
       ERR: ;
       10, 13, KEY_ENTER:

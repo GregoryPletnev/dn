@@ -444,7 +444,7 @@ begin
     repeat
       Fill;
       if not KeyListDialog('Databases',
-           'Enter panel  F2 SQL  F5 test  Ins new  F4 edit  F8 delete',
+           '~Enter~ panel  ~F2~ SQL  ~F5~ test  ~Ins~ new  ~F4~ edit  ~F8~ delete',
            items, [10, KEY_F0 + 2, KEY_F0 + 5, KEY_IC, KEY_F0 + 4, KEY_F0 + 8,
                    KEY_DC], cur, key) then
         Exit;

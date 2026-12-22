@@ -441,12 +441,12 @@ function AdvancedDialog(var O: TFindOptions): Boolean;
 var
   f: array[0..5] of TFormField;
 begin
-  f[0].Caption := 'Date is after (YYYY-MM-DD)'; f[0].Kind := fkText; f[0].Value := O.DateAfter;
-  f[1].Caption := 'Date is before'; f[1].Kind := fkText; f[1].Value := O.DateBefore;
-  f[2].Caption := 'Size is greater than (10K, 2M)'; f[2].Kind := fkText; f[2].Value := O.SizeGreater;
-  f[3].Caption := 'Size is less than'; f[3].Kind := fkText; f[3].Value := O.SizeLess;
-  f[4].Caption := 'Read-only'; f[4].Kind := fkCheck; f[4].Checked := O.OnlyReadOnly;
-  f[5].Caption := 'Executable'; f[5].Kind := fkCheck; f[5].Checked := O.OnlyExecutable;
+  f[0].Caption := 'Date is ~a~fter (YYYY-MM-DD)'; f[0].Kind := fkText; f[0].Value := O.DateAfter;
+  f[1].Caption := 'Date is ~b~efore'; f[1].Kind := fkText; f[1].Value := O.DateBefore;
+  f[2].Caption := 'Size is ~g~reater than (10K, 2M)'; f[2].Kind := fkText; f[2].Value := O.SizeGreater;
+  f[3].Caption := 'Size is ~l~ess than'; f[3].Kind := fkText; f[3].Value := O.SizeLess;
+  f[4].Caption := '~R~ead-only'; f[4].Kind := fkCheck; f[4].Checked := O.OnlyReadOnly;
+  f[5].Caption := '~E~xecutable'; f[5].Kind := fkCheck; f[5].Checked := O.OnlyExecutable;
   Result := FormDialog('Advanced search', f);
   if not Result then Exit;
   O.DateAfter := Trim(f[0].Value);
@@ -494,10 +494,10 @@ begin
         AddItem(MagicTypeName(i), 1, MagicTypeName(i));
   end;
 
-  f[0].Caption := 'File mask'; f[0].Kind := fkText; f[0].Value := O.Masks;
-  f[1].Caption := 'Text to find'; f[1].Kind := fkText; f[1].Value := O.Text;
-  f[2].Caption := 'Hex string'; f[2].Kind := fkText; f[2].Value := O.Hex;
-  f[3].Caption := 'File type (content)'; f[3].Kind := fkChoice;
+  f[0].Caption := 'File ~m~ask'; f[0].Kind := fkText; f[0].Value := O.Masks;
+  f[1].Caption := '~T~ext to find'; f[1].Kind := fkText; f[1].Value := O.Text;
+  f[2].Caption := 'He~x~ string'; f[2].Kind := fkText; f[2].Value := O.Hex;
+  f[3].Caption := 'File t~y~pe (content)'; f[3].Kind := fkChoice;
   SetLength(f[3].Options, Length(names));
   SetLength(f[3].Levels, Length(names));
   for i := 0 to High(names) do
@@ -509,12 +509,12 @@ begin
   for i := 1 to High(values) do
     if (O.TypeFilter <> '') and (values[i] = O.TypeFilter) then
       f[3].Index := i;
-  f[4].Caption := 'Advanced search...'; f[4].Kind := fkCheck; f[4].Checked := O.Advanced;
-  f[5].Caption := 'Recursive search'; f[5].Kind := fkCheck; f[5].Checked := O.Recursive;
-  f[6].Caption := 'Case sensitive'; f[6].Kind := fkCheck; f[6].Checked := O.CaseSensitive;
-  f[7].Caption := 'Whole words'; f[7].Kind := fkCheck; f[7].Checked := O.WholeWords;
-  f[8].Caption := 'Hidden files'; f[8].Kind := fkCheck; f[8].Checked := O.Hidden;
-  f[9].Caption := 'Scope'; f[9].Kind := fkChoice;
+  f[4].Caption := '~A~dvanced search...'; f[4].Kind := fkCheck; f[4].Checked := O.Advanced;
+  f[5].Caption := '~R~ecursive search'; f[5].Kind := fkCheck; f[5].Checked := O.Recursive;
+  f[6].Caption := 'Case ~s~ensitive'; f[6].Kind := fkCheck; f[6].Checked := O.CaseSensitive;
+  f[7].Caption := '~W~hole words'; f[7].Kind := fkCheck; f[7].Checked := O.WholeWords;
+  f[8].Caption := '~H~idden files'; f[8].Kind := fkCheck; f[8].Checked := O.Hidden;
+  f[9].Caption := 'Sco~p~e'; f[9].Kind := fkChoice;
   SetLength(f[9].Options, 4);
   for s := Low(TFindScope) to High(TFindScope) do
     f[9].Options[Ord(s)] := ScopeNames[s];

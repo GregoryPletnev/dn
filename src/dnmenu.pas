@@ -101,63 +101,65 @@ var
   i, x: Integer;
 begin
   if Length(Menus) > 0 then Exit;
-  AddMenu('Left');
-  AddItem('Sort by...', 'Alt-S', cmSortLeft);
-  AddItem('Filter...', '', cmFilterLeft);
-  AddItem('Columns...', '', cmColumnsLeft);
-  AddItem('Re-read', 'Ctrl-R', cmRereadLeft);
-  AddMenu('Files');
-  AddItem('View', 'F3', cmView);
-  AddItem('Edit', 'F4', cmEdit);
-  AddItem('Copy', 'F5', cmCopy);
-  AddItem('Rename or move', 'F6', cmMove);
-  AddItem('Make directory', 'F7', cmMkDir);
-  AddItem('Delete', 'F8', cmDelete);
-  AddItem('Invert selection', 'Ins', cmInvert);
-  AddItem('Exit', 'F10', cmQuit);
-  AddMenu('Disk');
-  AddItem('SSH sessions...', 'Ctrl-S', cmSessions);
-  AddItem('Connect sftp...', '', cmSftpConnect);
-  AddItem('Databases...', 'Ctrl-Q', cmDatabases);
-  AddItem('Disks...', 'Ctrl-D', cmDisks);
-  AddMenu('Commands');
-  AddItem('User menu', 'F2', cmUserMenu);
-  AddItem('Find file...', 'Alt-F7', cmFindFile);
-  AddItem('Find results', '', cmFindResults);
-  AddItem('Re-read panels', 'Ctrl-R', cmRereadAll);
-  AddItem('UU-encode file', 'Ctrl-F7', cmUUEncode);
-  AddItem('UU-decode file', 'Ctrl-F8', cmUUDecode);
-  AddMenu('Tools');
-  AddItem('Player', 'F3 on a folder', cmPlayer);
-  AddItem('Console', '', cmConsole);
-  AddItem('LocalSend', '', cmLocalSend);
-  AddItem('Inbox', 'Ctrl+K', cmLsInbox);
-  AddItem('Browser', 'Ctrl-B', cmBrowser);
-  AddItem('Tetris', 'Ctrl-T', cmTetris);
-  AddMenu('Options');
-  AddItem('Panel setup...', '', cmPanelSetup);
-  AddItem('Confirmations...', '', cmConfirmations);
+  { ~X~ marks an item's hot letter: Alt+letter on the bar opens a menu,
+    a letter in an open one runs the item }
+  AddMenu('~L~eft');
+  AddItem('~S~ort by...', 'Alt-S', cmSortLeft);
+  AddItem('~F~ilter...', '', cmFilterLeft);
+  AddItem('~C~olumns...', '', cmColumnsLeft);
+  AddItem('~R~e-read', 'Ctrl-R', cmRereadLeft);
+  AddMenu('~F~iles');
+  AddItem('~V~iew', 'F3', cmView);
+  AddItem('~E~dit', 'F4', cmEdit);
+  AddItem('~C~opy', 'F5', cmCopy);
+  AddItem('~R~ename or move', 'F6', cmMove);
+  AddItem('~M~ake directory', 'F7', cmMkDir);
+  AddItem('~D~elete', 'F8', cmDelete);
+  AddItem('~I~nvert selection', 'Ins', cmInvert);
+  AddItem('E~x~it', 'F10', cmQuit);
+  AddMenu('~D~isk');
+  AddItem('~S~SH sessions...', 'Ctrl-S', cmSessions);
+  AddItem('~C~onnect sftp...', '', cmSftpConnect);
+  AddItem('D~a~tabases...', 'Ctrl-Q', cmDatabases);
+  AddItem('Dis~k~s...', 'Ctrl-D', cmDisks);
+  AddMenu('~C~ommands');
+  AddItem('~U~ser menu', 'F2', cmUserMenu);
+  AddItem('~F~ind file...', 'Alt-F7', cmFindFile);
+  AddItem('Find ~r~esults', '', cmFindResults);
+  AddItem('Re-read ~p~anels', 'Ctrl-R', cmRereadAll);
+  AddItem('UU-~e~ncode file', 'Ctrl-F7', cmUUEncode);
+  AddItem('UU-~d~ecode file', 'Ctrl-F8', cmUUDecode);
+  AddMenu('~T~ools');
+  AddItem('~P~layer', 'F3 on a folder', cmPlayer);
+  AddItem('~C~onsole', '', cmConsole);
+  AddItem('~L~ocalSend', '', cmLocalSend);
+  AddItem('~I~nbox', 'Ctrl-K', cmLsInbox);
+  AddItem('~B~rowser', 'Ctrl-B', cmBrowser);
+  AddItem('~T~etris', 'Ctrl-T', cmTetris);
+  AddMenu('~O~ptions');
+  AddItem('~P~anel setup...', '', cmPanelSetup);
+  AddItem('~C~onfirmations...', '', cmConfirmations);
   AddItem('', '', cmNone);            // separator
-  AddItem('Global menu definition...', '', cmMenuEditGlobal);
-  AddItem('Local menu definition...', '', cmMenuEditLocal);
+  AddItem('~G~lobal menu definition...', '', cmMenuEditGlobal);
+  AddItem('~L~ocal menu definition...', '', cmMenuEditLocal);
   AddItem('', '', cmNone);            // separator
-  AddItem('Fonts/Colors...', '', cmColors);
-  AddItem('Highlight groups...', '', cmHighlight);
-  AddItem('Syntax highlight', '', cmSyntaxHl);
-  AddItem('Screen saver...', '', cmSaverSetup);
+  AddItem('~F~onts/Colors...', '', cmColors);
+  AddItem('~H~ighlight groups...', '', cmHighlight);
+  AddItem('~S~yntax highlight', '', cmSyntaxHl);
+  AddItem('Screen sa~v~er...', '', cmSaverSetup);
   AddItem('', '', cmNone);            // separator
-  AddItem('Info...', '', cmInfo);
-  AddMenu('Right');
-  AddItem('Sort by...', 'Alt-S', cmSortRight);
-  AddItem('Filter...', '', cmFilterRight);
-  AddItem('Columns...', '', cmColumnsRight);
-  AddItem('Re-read', 'Ctrl-R', cmRereadRight);
+  AddItem('~I~nfo...', '', cmInfo);
+  AddMenu('~R~ight');
+  AddItem('~S~ort by...', 'Alt-S', cmSortRight);
+  AddItem('~F~ilter...', '', cmFilterRight);
+  AddItem('~C~olumns...', '', cmColumnsRight);
+  AddItem('~R~e-read', 'Ctrl-R', cmRereadRight);
 
   x := 2;
   for i := 0 to High(Menus) do
   begin
     Menus[i].X := x;
-    x := x + Length(Menus[i].Title) + 4;
+    x := x + Length(HotText(Menus[i].Title)) + 4;
   end;
 end;
 
@@ -174,7 +176,7 @@ begin
   InitMenus;
   Result := -1;
   for i := 0 to High(Menus) do
-    if (x >= Menus[i].X - 1) and (x <= Menus[i].X + Length(Menus[i].Title)) then
+    if (x >= Menus[i].X - 1) and (x <= Menus[i].X + Length(HotText(Menus[i].Title))) then
       Exit(i);
 end;
 
@@ -186,9 +188,9 @@ begin
   FillRow(0, 0, COLS, cpMenuBar);
   for i := 0 to High(Menus) do
     if i = sel then
-      PutStr(0, Menus[i].X - 1, ' ' + Menus[i].Title + ' ', cpMenuSel)
+      PutHot(0, Menus[i].X - 1, ' ' + Menus[i].Title + ' ', cpMenuSel)
     else
-      PutStr(0, Menus[i].X, Menus[i].Title, cpMenuBar);
+      PutHot(0, Menus[i].X, Menus[i].Title, cpMenuBar);
 end;
 
 { checkbox items render their live state; everything else is static }
@@ -221,14 +223,14 @@ begin
   Result := 20;
   for i := 0 to High(m.Items) do
   begin
-    w := Length(ItemCaption(m.Items[i])) + Length(m.Items[i].Hotkey) + 6;
+    w := Length(HotText(ItemCaption(m.Items[i]))) + Length(m.Items[i].Hotkey) + 6;
     if w > Result then Result := w;
   end;
 end;
 
 function RunMenuBar(startSel: Integer): Integer;
 var
-  sel, item, ch, i, w, dx: Integer;
+  sel, item, ch, i, j, w, dx: Integer;
   me: MEVENT;
 
   function Selectable(i: Integer): Boolean;
@@ -276,10 +278,11 @@ var
     for j := 0 to High(m^.Items) do
     begin
       if (j = item) and Selectable(j) then pair := cpMenuSel else pair := cpMenuBar;
-      cap := ' ' + PadRight(ItemCaption(m^.Items[j]),
-              w - 4 - Length(m^.Items[j].Hotkey)) + m^.Items[j].Hotkey + ' ';
+      cap := ItemCaption(m^.Items[j]);
       PutStr(2 + j, dx, bxColV, cpMenuBar);
-      PutStr(2 + j, dx + 1, cap, pair);
+      PutStr(2 + j, dx + 1, ' ' + PadRight('', w - 4 - Length(m^.Items[j].Hotkey)) +
+             m^.Items[j].Hotkey + ' ', pair);
+      PutHot(2 + j, dx + 2, cap, pair);
       PutStr(2 + j, dx + w - 1, bxColV, cpMenuBar);
     end;
     PutStr(2 + Length(m^.Items), dx, bxSBL + Rep(bxSepH, w - 2) + bxSBR, cpMenuBar);
@@ -297,7 +300,7 @@ begin
     DrawBar(sel);
     DrawDrop;
     refresh;
-    ch := getch;
+    ch := GetKey;
     case ch of
       ERR: ;
       KEY_LEFT:
@@ -343,6 +346,31 @@ begin
           else
             Exit(cmNone);
         end;
+    else
+      { Alt+letter: another menu; a letter (or Alt+letter no title
+        takes): the item it marks in the open one }
+      i := -1;
+      if ch >= KEY_ALT then
+        for j := 0 to High(Menus) do
+          if IsHotKey(ch, Menus[j].Title) then
+          begin
+            i := j;
+            Break;
+          end;
+      if i >= 0 then
+      begin
+        sel := i;
+        FirstItem;
+      end
+      else
+        for j := 0 to High(Menus[sel].Items) do
+          if Selectable(j) and IsHotKey(ch, Menus[sel].Items[j].Caption) then
+          begin
+            item := j;
+            if not ToggleItem(Menus[sel].Items[j].Cmd) then
+              Exit(Menus[sel].Items[j].Cmd);
+            Break;
+          end;
     end;
   until False;
 end;
