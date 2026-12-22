@@ -952,8 +952,6 @@ type
   public
     Server: TLsHttpServer;
     Err: AnsiString;
-    { True once the bind finished successfully }
-    Started: Boolean;
     procedure Execute; override;
   end;
 
@@ -1111,12 +1109,10 @@ end;
 
 procedure TLsServerThread.Execute;
 begin
-  { Active := True binds the listening socket: when it returns without an
-    exception, the port is ours. Done before Started is set so the caller
-    can distinguish 'bind still running' from 'bind finished, and how'. }
+  { Active := True binds the socket and then runs the accept loop: it
+    returns only when the server stops. A bind that fails raises at once. }
   try
     Server.Active := True;
-    Started := True;
   except
     on E: Exception do
       Err := E.Message;
@@ -1170,7 +1166,6 @@ begin
   t := TLsServerThread.Create(True);
   t.Server := s;
   t.FreeOnTerminate := False;
-  t.Started := False;
   t.Start;
   { the bind is quick; wait for it to settle. FPC's server sets
     SO_REUSEADDR, which on macOS lets two listeners coexist, so a bind we
@@ -1178,10 +1173,10 @@ begin
     another process }
   for i := 1 to 100 do
   begin
-    if (t.Err <> '') or t.Started then Break;
+    if (t.Err <> '') or t.Finished then Break;
     Sleep(10);
   end;
-  if t.Started then
+  if (t.Err = '') and not t.Finished then      // in the accept loop
   begin
     Srv := s;
     SrvThread := t;

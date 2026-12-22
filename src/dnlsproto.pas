@@ -115,6 +115,9 @@ function LsFingerprint(const Seed: AnsiString): AnsiString;
 function DevicesUpsert(var List: TLsDevices; const Info: TDeviceInfo;
                        const Addr: AnsiString; Now: QWord): Boolean;
 
+{ drop the devices last seen before Before (tick ms); True when any went }
+function DevicesPrune(var List: TLsDevices; Before: QWord): Boolean;
+
 { the base the client sends to: "ip:port", "https://ip:port" for HTTPS }
 function DeviceBase(const D: TLsDevice): AnsiString;
 
@@ -227,6 +230,21 @@ begin
   List[High(List)].Addr := Addr;
   List[High(List)].Seen := Now;
   Result := True;
+end;
+
+function DevicesPrune(var List: TLsDevices; Before: QWord): Boolean;
+var
+  i, n: Integer;
+begin
+  n := 0;
+  for i := 0 to High(List) do
+    if List[i].Seen >= Before then
+    begin
+      if n <> i then List[n] := List[i];
+      Inc(n);
+    end;
+  Result := n < Length(List);
+  SetLength(List, n);
 end;
 
 function DeviceBase(const D: TLsDevice): AnsiString;

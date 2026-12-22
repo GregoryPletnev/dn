@@ -461,8 +461,8 @@ function LiveListDialog(const Title: AnsiString; Items: TStrings;
 var
   w, h, y, x, cur, top, ch, rows: Integer;
   listW, pvW, pvX, pvY, pvH, pvInnerW: Integer;
-  footRow, footVal, footFocus, footEdit, fw, cx, k: Integer;
-  footText: AnsiString;
+  footRow, footVal, footFocus, footEdit, fw, cx, k, n: Integer;
+  footText, curText: AnsiString;
   footBtns: array[0..1] of AnsiString;
   me: MEVENT;
 
@@ -648,6 +648,11 @@ begin
         footFocus := 0;
         if (me.bstate and mbtn1Double) <> 0 then Exit(cur);
         if Assigned(OnPreview) then
+      { rows may go as well as come: the cursor stays on its row, and when
+        that very row went it returns to row 0, never to a neighbour }
+      curText := '';
+      if cur < Items.Count then curText := Items[cur];
+      n := Items.Count;
         begin
           Layout;
           if cur < top then top := cur;

@@ -371,8 +371,9 @@ begin
   HelperEmit(ev);
   { the server runs in its own threads; the main helper thread watches
     for the parent: if dn dies without LsStop (killed, crashed), the
-    helper must not live on holding the port }
-  parent := fpGetPPid;
+    helper must not live on holding the port. The parent's pid comes from
+    LsStart: dn may be gone already, and getppid would then name init }
+  parent := StrToIntDef(GetEnvironmentVariable('DN_LS_PARENT'), fpGetPPid);
   while fpGetPPid = parent do
     Sleep(500);
   Halt(0);
@@ -399,8 +400,10 @@ begin
   if cmd = '' then
     { exec: the helper replaces the shell, so its parent is dn itself
       (the helper exits when that parent goes away) }
-    cmd := 'exec "' + ExePath + '" --localsend-server ' + IntToStr(Port) +
-           ' "' + LsDeviceName + '" "' + RecvDir + '"';  if fpPipe(pfd) <> 0 then
+    cmd := 'export DN_LS_PARENT=' + IntToStr(fpGetPid) + '; exec "' +
+           ExePath + '" --localsend-server ' + IntToStr(Port) +
+           ' "' + LsDeviceName + '" "' + RecvDir + '"';
+  if fpPipe(pfd) <> 0 then
   begin
     Err := 'cannot create pipe';
     Exit;

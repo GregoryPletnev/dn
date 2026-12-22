@@ -1339,6 +1339,11 @@ begin
   CheckEq(DeviceBase(devs[1]), 'https://192.168.1.7:53318', 'ls https base');
   Check(Pos('192.168.1.7', DeviceLabel(devs[1])) > 0, 'ls label shows address');
   Check(Pos('HTTPS', DeviceLabel(devs[1])) > 0, 'ls label shows protocol');
+  { a device silent since before the cut goes, a fresh one stays }
+  Check(not DevicesPrune(devs, 3), 'ls prune keeps the fresh ones');
+  Check(DevicesPrune(devs, 4), 'ls prune drops the stale one');
+  CheckEq(IntToStr(Length(devs)), '1', 'ls prune leaves one');
+  CheckEq(devs[0].Info.Fingerprint, 'F2', 'ls prune keeps the right one');
 
   ev.Kind := lePeer;
   ev.SessionId := '';

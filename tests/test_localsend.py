@@ -644,3 +644,33 @@ def test_inbox_badge_and_list_open_on_click(sandbox, disc_port):
     finally:
         s.close()
         release_ports(holders)
+
+
+def test_picker_cursor_stays_on_its_device_when_another_goes(sandbox, disc_port):
+    # a silent device drops out of the list; Enter must still send to the
+    # device the cursor was put on, not to its neighbour
+    first = FakePeer(disc_port, alias='FirstPhone', fingerprint='11' * 32)
+    second = third = s = None
+    try:
+        s = make_session(sandbox, env={'DN_LS_DISC_PORT': str(disc_port)})
+        s.wait_text('a.txt')
+        s.click_on('a.txt')
+        open_picker(s)
+        s.wait_text('FirstPhone', timeout=8)
+        second = FakePeer(disc_port, alias='SecondPhone', fingerprint='22' * 32)
+        s.wait_text('SecondPhone', timeout=8)
+        third = FakePeer(disc_port, alias='ThirdPhone', fingerprint='33' * 32)
+        s.wait_text('ThirdPhone', timeout=8)
+        s.key('DOWN', 2)                    # SecondPhone
+        first.close()
+        s.wait_gone('FirstPhone', timeout=20)
+        s.key('ENTER')
+        s.wait_text('Sent 1 file(s).', timeout=15)
+        assert second.received == {'a.txt': b'aaa\n'}
+        assert third.received == {}
+    finally:
+        if s:
+            s.close()
+        for p in (first, second, third):
+            if p:
+                p.close()

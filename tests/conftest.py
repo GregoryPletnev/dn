@@ -1,4 +1,5 @@
 import os
+import socket
 import pytest
 
 from tuitest import TuiSession
@@ -30,8 +31,23 @@ def dn(sandbox):
     s.close()
 
 
+def private_disc_port():
+    """A free UDP port for a session's LocalSend discovery."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.bind(('', 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
 def make_session(sandbox, env=None, left=None, right=None):
-    e = {'DN_CONFIG_DIR': str(sandbox / 'cfg')}   # keep tests off ~/.config
+    # keep tests off ~/.config, and off the real LocalSend group: receive
+    # is on by default, and every dn here has a fresh identity, so on port
+    # 53317 each one would show up as a new "DN" in every dn and LocalSend
+    # app on the LAN. Tests that talk to a peer pass their own port.
+    e = {'DN_CONFIG_DIR': str(sandbox / 'cfg'),
+         'DN_LS_DISC_PORT': str(private_disc_port())}
     e.update(env or {})
     s = TuiSession([DN, str(left or sandbox / 'left'),
                     str(right or sandbox / 'right')], env=e)

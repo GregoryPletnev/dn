@@ -1461,33 +1461,14 @@ var
   LsPickAnnounced: QWord;
 
 { LiveListDialog refresh: read packets, re-announce now and then, rebuild
-  the rows. Row 0 is the manual entry, so arriving devices (appended at
-  the end) never move the row under the cursor. }
+  the rows. Row 0 is the manual entry; new devices go to the end, silent
+  ones drop out, and the dialog keeps the cursor on its device. }
 function LsPickRefresh(Items: TStrings): Boolean;
 var
   i: Integer;
   before: AnsiString;
-  dbg: Integer;
-  dline: AnsiString;
 begin
   before := Items.Text;
-  if GetEnvironmentVariable('DN_PICK_DBG') <> '' then
-  begin
-    dbg := fpOpen(GetEnvironmentVariable('DN_PICK_DBG'),
-                  O_WRONLY or O_CREAT or O_APPEND, &777);
-    if dbg >= 0 then
-    begin
-      dline := 'poll running=' + IntToStr(Ord(LsDiscRunning)) +
-               ' devs=' + IntToStr(Length(LsDiscDevices)) +
-               ' selfport=' + IntToStr(LsSelfPort) +
-               ' discport=' + IntToStr(LsDiscSelfPort) +
-               ' helper=' + IntToStr(Ord(LsRunning)) +
-               ' announce=' + IntToStr(LsDiscSelfPort) +
-               ' note=' + LsPickNote + ' lasterr=' + LsDiscLastError + #10;
-      fpWrite(dbg, PChar(dline), Length(dline));
-      fpClose(dbg);
-    end;
-  end;
   if LsDiscRunning then
   begin
     LsDiscPoll;
