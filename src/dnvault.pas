@@ -70,6 +70,11 @@ begin
   if LibReady = 0 then
   begin
     try
+      {$ifdef LINUX}
+      { the runtime package has only the versioned name; the plain .so
+        FPC asks for by default comes with the -dev package }
+      if InitializeSQLite('libsqlite3.so.0') > 0 then LibReady := 1 else
+      {$endif}
       if InitializeSQLite > 0 then LibReady := 1 else LibReady := -1;
     except
       LibReady := -1;

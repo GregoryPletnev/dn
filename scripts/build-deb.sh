@@ -76,7 +76,7 @@ Installed-Size: $INSTALLED_SIZE
 Section: utils
 Priority: optional
 Depends: libc6, libncursesw6, libtinfo6
-Recommends: libarchive-tools, openssh-client
+Recommends: libarchive-tools, openssh-client, libsqlite3-0
 Homepage: https://t.me/My_CTO_Notes
 Description: DN - DataNavigator, a Dos Navigator-style file manager
  Two-panel, keyboard-driven terminal file manager recreating the look
